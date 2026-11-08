@@ -82,15 +82,39 @@ ruff check .
 Environment overrides: `CGSO_LLM_PROVIDER`, `CGSO_JEV_PROVIDER`, `CGSO_JEV_BASE_URL`,
 `CGSO_JEV_MODEL`, `CGSO_SQLITE_PATH`, `CGSO_TRACE_DIR`, `CGSO_CONFIG`.
 
+## NCM (offline evaluation arm)
+
+The released NCM checkpoints are a standalone coarse-to-fine generator, not a drop-in for the
+RAG stage. They run here on CPU — measured **2.88 s/sample** for XSum with a 512-token prefix —
+but they are not in the serving path and the API never imports `torch`.
+
+```bash
+python -m venv .venv-ncm
+.venv-ncm\Scripts\python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+.venv-ncm\Scripts\python -m pip install numpy omegaconf hydra-core "transformers>=4.51" "huggingface_hub[cli]" regex rouge_score
+git clone https://github.com/HazyResearch/ncm vendor/ncm
+.venv-ncm\Scripts\hf download hazyresearch/ncm-checkpoints --include "xsum/*" --local-dir data/ncm/artifacts
+.venv-ncm\Scripts\python scripts\ncm_spike.py
+```
+
+The repo's own `evaluate.py` requires CUDA; `scripts/ncm_spike.py` loads the same checkpoints
+directly on CPU.
+
+## Secrets
+
+Copy `.env.example` to `.env` (git-ignored) and set `JEV_API_KEY` for the live routing model.
+The config loads it at import time; keys are never sent to the browser.
+
 ## Deliberately excluded
 
 Dropped from the original stack list because they add weight without adding
 research value here: vLLM (Transformers/HF serving is enough for experiments),
 bitsandbytes + CUDA (no GPU in the dev environment; the LLM interface is ready for
-them), NCM/HazyResearch (the coarse stage is represented in the pipeline, not the
-model), RAGAS (faithfulness is not computed yet), HuggingFace `datasets` (the
+them), RAGAS (faithfulness is not computed yet), HuggingFace `datasets` (the
 experiment runner reads JSONL), W&B/MLflow, Docker, PostgreSQL, and scikit-learn
 (three weights are fitted with ~20 lines of numpy in `scripts/fit_weights.py`).
+
+NCM is included, but as a separate offline arm — see above.
 
 Optional extras that stay out of `requirements.txt`: `matplotlib` for figures, and
 `faiss-cpu` / `sentence-transformers` if the corpus outgrows the numpy index.

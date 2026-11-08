@@ -13,8 +13,16 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+try:  # optional: keeps keys out of shell history
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover - python-dotenv is in requirements
+    load_dotenv = None  # type: ignore[assignment]
+
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = BACKEND_ROOT / "configs" / "default.yaml"
+
+if load_dotenv is not None:
+    load_dotenv(BACKEND_ROOT / ".env", override=False)
 
 QueryClass = Literal["simple", "factoid", "multi-hop", "open-ended"]
 
