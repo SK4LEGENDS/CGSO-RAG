@@ -105,6 +105,13 @@ directly on CPU.
 Copy `.env.example` to `.env` (git-ignored) and set `JEV_API_KEY` for the live routing model.
 The config loads it at import time; keys are never sent to the browser.
 
+Jev is a **decisions** model, not a chat model. It is served from
+`POST https://openrouter.ai/api/alpha/decisions` with typed questions (`choice` for the gate,
+`noul` for claim support); `/chat/completions` rejects it with a 400. The adapter sends those
+payloads directly. If the account has no credits the endpoint returns 402, the adapter trips a
+60-second circuit breaker, and the gate falls back to thresholds — `/health` shows the reason in
+`jevError`.
+
 ## Deliberately excluded
 
 Dropped from the original stack list because they add weight without adding

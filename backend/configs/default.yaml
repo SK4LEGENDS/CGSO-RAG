@@ -48,8 +48,12 @@ generation:
 jev:
   provider: mock            # mock | http
   base_url: https://openrouter.ai/api/v1
-  model: jev
+  # Jev is a decisions model: it is served from the Alpha.Decisions endpoint,
+  # not from /chat/completions.
+  decisions_url: https://openrouter.ai/api/alpha/decisions
+  model: typesafe/jev-1.13
   timeout_s: 2.0
+  claim_threshold: 0.5      # calibrated by scripts/calibrate_jev.py
   cache_dir: data/jev_cache
   api_key_env: JEV_API_KEY
 

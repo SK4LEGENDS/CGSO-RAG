@@ -160,6 +160,7 @@ async def health(request: Request) -> HealthResponse:
         llm=app.state.llm.name,
         jev=app.state.jev.name,
         jev_reachable=jev_reachable,
+        jev_error=getattr(app.state.jev, "last_error", None),
         documents=len(app.state.retriever.documents),
         embedder=app.state.retriever.embedder.name,
         vocabulary=len(app.state.retriever.vocabulary),

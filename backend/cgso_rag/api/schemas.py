@@ -145,6 +145,7 @@ class HealthResponse(ApiModel):
     llm: str
     jev: str
     jev_reachable: bool
+    jev_error: str | None = None
     documents: int
     embedder: str
     vocabulary: int

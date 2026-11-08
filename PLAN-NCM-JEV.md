@@ -1,6 +1,6 @@
 # Plan — Jev (live) and NCM (offline, CPU)
 
-**Status:** NCM CPU spike complete (feasible); Jev waiting on the key in `backend/.env`
+**Status:** NCM CPU spike passed; Jev adapter implemented against the real endpoint — live calls blocked by zero account credits
 **Target:** `backend/` plus a small UI change
 **Verified sources:** arXiv:2610.14162, arXiv:2609.37647, `HazyResearch/ncm` README, `hazyresearch/ncm-checkpoints` (file API), OpenRouter `typesafe/jev-1.13`
 
@@ -131,24 +131,47 @@ NCM in the live demo, NCM as the RAG generator, NCM fine-tuning, WMT/Sudoku arms
 
 The adapter already exists (`HttpJev`: disk cache, 2 s timeout, retries, rule fallback). What changes:
 
-### 4.1 Request shape
+### 4.1 The API is not chat-completions (confirmed against the live service)
 
-The paper describes typed questions with fixed options, so the adapter sends a structured state:
+The first probe settled this: `POST /chat/completions` with `typesafe/jev-1.13` returns
+`400 — "typesafe/jev-1.13 is a decisions model and cannot be used with the chat/completions endpoint. Use the /api/alpha/decisions endpoint instead."`
+
+The real endpoint is `POST https://openrouter.ai/api/alpha/decisions` (note: not under `/v1`), with typed questions and a free-form state:
 
 ```jsonc
-// gate
 {
-  "state": { "question": "...", "query_class": "factoid", "confidence": 0.64,
-             "signals": {"ets":0.9,"scs":0.75,"rsg":0.07},
-             "thresholds": {"high":0.8,"mid":0.55,"low":0.35}, "retrievals": 1 },
-  "question": { "type": "choice", "options": ["accept","re-retrieve","verify","regenerate"] }
+  "model": "typesafe/jev-1.13",
+  "questions": {
+    "action": {
+      "type": "choice",                       // choice | noul | score | box
+      "instructions": "Choose the next action for the decision gate.",
+      "criteria": { "accept": "...", "re-retrieve": "...", "verify": "...", "regenerate": "..." }
+    }
+  },
+  "state": { "question": "...", "confidence": 0.64, "signals": {...}, "thresholds": {...} }
 }
-// claim check
-{ "state": {"claim": "...", "evidence": [{"id":"...","snippet":"..."}]},
-  "question": { "type": "boolean", "statement": "..." } }
 ```
 
-The exact field names get confirmed in Phase 0 against the live API; only `core/jev.py` changes.
+Response: `{"answers": {"action": {"type": "choice", "choice": "verify", "confidence": 0.7, "probabilities": {...}}}, "usage": {...}}`
+
+Claim checks use a `noul` question instead of a chat prompt:
+
+```jsonc
+{ "questions": { "claim_support": { "type": "noul", "instructions": "Is the claim fully supported by the evidence?" } },
+  "state": { "claim": "...", "evidence": [{ "id": "...", "title": "...", "text": "..." }] } }
+// answer: {"type": "noul", "noul": 0.82, "confidence": 0.9}
+```
+
+The adapter now builds exactly these payloads (`core/jev.py`), parses `probabilities` (falling back to `choice` + `confidence` when absent), and uses `noul` against `jev.claim_threshold`.
+
+### 4.2 Current blocker: the account has no credits
+
+Every call returns **402 Payment Required** — `"Insufficient credits. This account never purchased credits."` The key is valid (verified via `/api/v1/key`, free tier, usage 0), but paid models cannot run on a zero balance.
+
+The degradation path is already verified end-to-end: with `CGSO_JEV_PROVIDER=http`, `/query` returns a valid answer with `gateSource: "rules"`, and `/health` reports the 402 in `jevError`. A 60-second circuit breaker stops repeated attempts.
+
+**Adding credits at https://openrouter.ai/settings/credits is the only thing between here and live Jev.** After that, `scripts/jev_probe.py` and the calibration sweep run unchanged.
+
 
 ### 4.2 Gate semantics (unchanged)
 
@@ -223,9 +246,9 @@ Env: `JEV_API_KEY` (or `OPENROUTER_API_KEY`). Add `.env` loading via `python-dot
 
 | # | Phase | Work | Done when |
 | --- | --- | --- | --- |
-| 0 | Jev probe (0.5 d) | Live call with the key; confirm payload shape, latency, cost; pin the model id | A note with exact request/response JSON |
-| 1 | Jev production (1 d) | Real payloads, no-progress guard, `jevCalls`, cache versioning, health, trace fields, tests with a fake server | Mock + real paths pass; forced failure falls back and is recorded |
-| 2 | Calibration (0.5 d) | Claim dev set, threshold sweep, ECE, coverage–accuracy | Threshold written to config with a report |
+| 0 | Jev probe (0.5 d) | Live call with the key; confirm payload shape, latency, cost; pin the model id | **DONE — decisions endpoint + typed questions confirmed; account is at 0 credits (402)** |
+| 1 | Jev production (1 d) | Real payloads, `noul` claim path, cache versioning, circuit breaker, health error, tests with a mock transport | **Adapter done (9 tests)**; no-progress guard + `jevCalls` telemetry still open |
+| 2 | Calibration (0.5 d) | Claim dev set, threshold sweep, ECE, coverage–accuracy | **Blocked on credits**; script can be written now, run later |
 | 3 | NCM spike (0.5–1 d) | Separate venv, CPU torch, clone repo, download XSum + LM1B-small, time generation, measure RAM | **DONE — 2.88 s/sample, 88 M params, CPU** |
 | 4 | NCM arm (1–2 d, conditional) | `core/ncm.py`, `scripts/ncm_eval.py`, XSum over retrieved evidence, ROUGE, JSONL | One table row with 50 samples and a throughput figure |
 | 5 | Evaluation + docs (1 d) | Ablations `jev_mock` / `jev_real` / `rule_gate`; NCM table; README updates | `run_ablations` covers all three; docs describe the CPU limit |
@@ -273,8 +296,9 @@ Total ≈ 4–5 days, with Phase 4 conditional on Phase 3.
 
 ## 10. What I need to start
 
-1. **The key, without pasting it in chat.** Put it in `backend/.env` as `JEV_API_KEY=...` (I'll add `.env` loading in Phase 0) or export it for the session. Tell me which, and I'll read it from the environment.
-2. **NCM sample budget** — confirm 25–50 XSum samples is enough for the paper, or state a different number.
-3. **Confirmation of the XSum interpretation** — that the arm is "NCM summarises retrieved evidence", not "NCM answers questions".
+1. **Credits on the OpenRouter account** — https://openrouter.ai/settings/credits. The key is valid but the balance is zero, so every Jev call 402s. This is the only blocker for live routing and calibration.
+2. NCM sample budget is settled at **50 XSum samples** (measured 2.88 s/sample, ~3 min).
+3. Optional: confirm the XSum interpretation — "NCM summarises retrieved evidence", not "NCM answers questions".
 
-With those, Phase 0 starts immediately; it is the only thing blocking the live Jev path.
+Until credits land, the unblocked work is the NCM arm (`core/ncm.py`, `scripts/ncm_eval.py`) and the Jev telemetry (`jevCalls`, no-progress guard), both of which need no live calls.
+

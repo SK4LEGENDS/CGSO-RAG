@@ -1,15 +1,23 @@
 """Jev client — the routing model behind the decision gate.
 
+Jev is not a chat model. It answers typed questions about a `state` and returns an
+option with probabilities, via OpenRouter's `Alpha.Decisions` endpoint:
+
+    POST https://openrouter.ai/api/alpha/decisions
+    {"model": "typesafe/jev-1.13",
+     "questions": {"action": {"type": "choice", "criteria": {...}}},
+     "state": {...}}
+
+The gate asks one `choice` question (the four actions). Claim checks ask one
+`noul` question (is this claim supported?), whose answer is a probability in
+[0, 1] tuned by `jev.claim_threshold`.
+
 Two implementations:
 
-* `MockJev` computes deterministic action probabilities from the pipeline state and
-  checks claims by lexical overlap. It keeps the service honest about its
-  interface while running with no API key.
-* `HttpJev` calls an OpenAI-compatible endpoint, caches every response on disk by
-  request hash, and gives up after a short timeout so the gate can fall back to
-  the rule-based thresholds.
+* `MockJev` — deterministic, no key, keeps tests and the offline demo working.
+* `HttpJev` — the live endpoint, disk-cached, 2 s timeout, rule fallback on failure.
 
-Nothing in the pipeline depends on Jev being reachable: a failure is recorded and
+Nothing in the pipeline depends on Jev being reachable: failures are recorded and
 the request still completes.
 """
 
@@ -18,7 +26,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import re
 import time
 from pathlib import Path
 from typing import Protocol
@@ -34,6 +41,13 @@ from cgso_rag.core.types import Action, ClaimCheck, Source
 logger = logging.getLogger(__name__)
 
 ACTIONS: tuple[Action, ...] = ("accept", "re-retrieve", "verify", "regenerate")
+
+ACTION_CRITERIA = {
+    "accept": "The answer is correct and confident. Return it without extra retrieval or rewriting.",
+    "re-retrieve": "The answer is roughly right but the context is thin. Retrieve more evidence.",
+    "verify": "Specific factual claims may be wrong. Check them against the sources and fix them.",
+    "regenerate": "The answer is off track. Rewrite the query and generate again from scratch.",
+}
 
 
 class JevClient(Protocol):
@@ -88,7 +102,6 @@ class MockJev:
                 best_score = score
                 best_id = source.id
 
-        # Short claims need less evidence than long ones; 0.34 is the demo cut-off.
         return ClaimCheck(
             claim=claim,
             supported=best_score >= 0.34,
@@ -101,65 +114,106 @@ class MockJev:
 
 
 class HttpJev:
-    """OpenAI-compatible routing model with a disk cache and a hard timeout."""
+    """Live Jev through OpenRouter's Alpha.Decisions endpoint."""
 
     name = "http-jev"
 
-    def __init__(self, config: JevConfig) -> None:
+    def __init__(
+        self,
+        config: JevConfig,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         self.config = config
         self.cache = Cache(str(Path(config.cache_dir)))
         self.api_key = get_api_key(config.api_key_env)
+        self.transport = transport
+        self.last_error: str | None = None
+        # A 402 is a billing state, not a blip: stop hammering the endpoint.
+        self._blocked_until: float = 0.0
 
     async def propose(self, state: dict) -> dict[str, float] | None:
+        if self._blocked():
+            return None
+
         cache_key = self._key("propose", state)
         cached = self.cache.get(cache_key)
         if cached is not None:
             return cached
 
-        prompt = (
-            "You are the routing policy of a retrieval-augmented generation system. "
-            "Choose the next action. Reply with JSON only: "
-            '{"accept": p, "re-retrieve": p, "verify": p, "regenerate": p}.\n\n'
-            f"State:\n{json.dumps(state, indent=2)}"
-        )
-        content = await self._complete(prompt)
-        if content is None:
+        payload = {
+            "model": self.config.model,
+            "questions": {
+                "action": {
+                    "type": "choice",
+                    "instructions": (
+                        "A retrieval-augmented pipeline has drafted an answer to the question "
+                        "in the state. Choose the next action for the decision gate."
+                    ),
+                    "criteria": ACTION_CRITERIA,
+                }
+            },
+            "state": state,
+        }
+
+        data = await self._post(payload)
+        if data is None:
             return None
 
-        probabilities = self._parse_probabilities(content)
-        if probabilities is None:
-            logger.warning("jev returned unparseable probabilities: %s", content[:200])
+        answer = (data.get("answers") or {}).get("action") or {}
+        probabilities = self._probabilities(answer)
+        if not probabilities:
+            logger.warning("jev returned no usable probabilities: %s", json.dumps(answer)[:200])
             return None
 
         self.cache.set(cache_key, probabilities)
         return probabilities
 
     async def verify_claim(self, claim: str, evidence: list[Source]) -> ClaimCheck:
-        cache_key = self._key("claim", {"claim": claim, "evidence": [source.id for source in evidence]})
+        if self._blocked():
+            return ClaimCheck(claim=claim, supported=False, score=0.0)
+
+        cache_key = self._key(
+            "claim",
+            {"claim": claim, "evidence": [source.id for source in evidence]},
+        )
         cached = self.cache.get(cache_key)
         if cached is not None:
             return ClaimCheck.model_validate(cached)
 
-        passages = "\n".join(f"[{source.id}] {source.snippet}" for source in evidence)
-        prompt = (
-            "Decide whether the claim is supported by the evidence. "
-            'Reply with JSON only: {"supported": true|false, "score": 0..1}.\n\n'
-            f"Claim: {claim}\n\nEvidence:\n{passages}"
-        )
-        content = await self._complete(prompt)
-        if content is None:
-            return ClaimCheck(claim=claim, supported=False, score=0.0)
+        payload = {
+            "model": self.config.model,
+            "questions": {
+                "claim_support": {
+                    "type": "noul",
+                    "instructions": (
+                        "Is the claim in the state fully supported by the evidence passages? "
+                        "Answer true only when every part of the claim is entailed by the evidence."
+                    ),
+                }
+            },
+            "state": {
+                "claim": claim,
+                "evidence": [
+                    {"id": source.id, "title": source.title, "text": source.snippet}
+                    for source in evidence
+                ],
+            },
+        }
 
-        payload = self._parse_json(content)
-        if not isinstance(payload, dict):
-            return ClaimCheck(claim=claim, supported=False, score=0.0)
+        data = await self._post(payload)
+        answer = ((data or {}).get("answers") or {}).get("claim_support") or {}
+        try:
+            probability = float(answer.get("noul", 0.0))
+        except (TypeError, ValueError):
+            probability = 0.0
 
         check = ClaimCheck(
             claim=claim,
-            supported=bool(payload.get("supported")),
-            score=float(payload.get("score") or 0.0),
+            supported=probability >= self.config.claim_threshold,
+            score=round(probability, 4),
         )
-        self.cache.set(cache_key, check.model_dump())
+        if data is not None:
+            self.cache.set(cache_key, check.model_dump())
         return check
 
     async def health(self) -> bool:
@@ -167,79 +221,98 @@ class HttpJev:
 
     # ------------------------------------------------------------------ helpers
 
+    def _blocked(self) -> bool:
+        return time.monotonic() < self._blocked_until
+
     def _key(self, kind: str, payload: dict) -> str:
-        blob = json.dumps({"kind": kind, "payload": payload, "model": self.config.model}, sort_keys=True)
+        blob = json.dumps(
+            {
+                "kind": kind,
+                "payload": payload,
+                "model": self.config.model,
+                "endpoint": self.config.decisions_url,
+                "template": 2,
+            },
+            sort_keys=True,
+        )
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
+    @staticmethod
+    def _probabilities(answer: dict) -> dict[str, float] | None:
+        values: dict[str, float] = {}
+
+        raw = answer.get("probabilities")
+        if isinstance(raw, dict):
+            for action in ACTIONS:
+                if action in raw:
+                    try:
+                        values[action] = max(0.0, float(raw[action]))
+                    except (TypeError, ValueError):
+                        continue
+
+        if not values:
+            choice = answer.get("choice")
+            if choice in ACTIONS:
+                confidence = answer.get("confidence")
+                values = {
+                    str(choice): float(confidence)
+                    if isinstance(confidence, (int, float))
+                    else 1.0
+                }
+
+        if not values:
+            return None
+
+        total = sum(values.values()) or 1.0
+        return {action: round(value / total, 4) for action, value in values.items()}
+
     @retry(
-        retry=retry_if_exception_type((httpx.HTTPError, TimeoutError)),
+        retry=retry_if_exception_type((httpx.TransportError, TimeoutError)),
         stop=stop_after_attempt(2),
         wait=wait_exponential(multiplier=0.2, max=1.0),
         reraise=True,
     )
-    async def _post(self, prompt: str) -> str:
+    async def _request(self, payload: dict) -> dict:
         if not self.api_key:
             raise RuntimeError("missing Jev API key")
-        payload = {
-            "model": self.config.model,
-            "messages": [
-                {"role": "system", "content": "You are a strict JSON-only routing model."},
-                {"role": "user", "content": prompt},
-            ],
-            "temperature": 0,
-            "max_tokens": 200,
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
         }
-        headers = {"Authorization": f"Bearer {self.api_key}"}
-        async with httpx.AsyncClient(timeout=self.config.timeout_s) as client:
-            response = await client.post(
-                f"{self.config.base_url.rstrip('/')}/chat/completions",
-                json=payload,
-                headers=headers,
-            )
+        async with httpx.AsyncClient(
+            timeout=self.config.timeout_s,
+            transport=self.transport,
+        ) as client:
+            response = await client.post(self.config.decisions_url, json=payload, headers=headers)
+            if response.status_code == 402:
+                # Account has no credits: a configuration problem, not a transient one.
+                raise JevUnavailable(
+                    "Jev returned 402 (no OpenRouter credits); add credits or use the rule gate"
+                )
             response.raise_for_status()
-            body = response.json()
-        return body["choices"][0]["message"]["content"]
+            return response.json()
 
-    async def _complete(self, prompt: str) -> str | None:
+    async def _post(self, payload: dict) -> dict | None:
         started = time.perf_counter()
         try:
-            return await self._post(prompt)
+            return await self._request(payload)
+        except JevUnavailable as error:
+            self.last_error = str(error)
+            self._blocked_until = time.monotonic() + 60.0
+            logger.error("jev unavailable: %s", error)
+            return None
         except Exception as error:  # noqa: BLE001 - the gate degrades, never fails
+            self.last_error = str(error)
             logger.warning(
-                "jev call failed after %.0fms: %s", (time.perf_counter() - started) * 1000, error
+                "jev call failed after %.0fms: %s",
+                (time.perf_counter() - started) * 1000,
+                error,
             )
             return None
 
-    @staticmethod
-    def _parse_json(content: str) -> dict | list | None:
-        match = re.search(r"\{.*\}", content, re.DOTALL)
-        if not match:
-            return None
-        try:
-            return json.loads(match.group(0))
-        except json.JSONDecodeError:
-            return None
 
-    @classmethod
-    def _parse_probabilities(cls, content: str) -> dict[str, float] | None:
-        payload = cls._parse_json(content)
-        if not isinstance(payload, dict):
-            return None
-
-        values: dict[str, float] = {}
-        for action in ACTIONS:
-            raw = payload.get(action)
-            if raw is None:
-                continue
-            try:
-                values[action] = max(0.0, float(raw))
-            except (TypeError, ValueError):
-                continue
-
-        if not values:
-            return None
-        total = sum(values.values()) or 1.0
-        return {action: round(value / total, 4) for action, value in values.items()}
+class JevUnavailable(RuntimeError):
+    """Raised when Jev cannot serve the request for a non-transient reason."""
 
 
 def build_jev(config: JevConfig) -> JevClient:

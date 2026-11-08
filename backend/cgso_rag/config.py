@@ -94,8 +94,10 @@ class GenerationConfig(BaseModel):
 class JevConfig(BaseModel):
     provider: Literal["mock", "http"] = "mock"
     base_url: str = "https://openrouter.ai/api/v1"
-    model: str = "jev"
+    decisions_url: str = "https://openrouter.ai/api/alpha/decisions"
+    model: str = "typesafe/jev-1.13"
     timeout_s: float = 2.0
+    claim_threshold: float = 0.5
     cache_dir: str = "data/jev_cache"
     api_key_env: str = "JEV_API_KEY"
 
