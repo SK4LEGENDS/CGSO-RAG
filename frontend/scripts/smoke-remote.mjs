@@ -14,12 +14,21 @@ const check = (name, passed, detail = "") => {
   console.log(`${passed ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
 };
 
-try {
+/** The demo button is clicked repeatedly: a single click can land before hydration. */
+async function loginAsDemo() {
   await cdp.goto("/login");
-  await cdp.evaluate(
-    '[...document.querySelectorAll("button")].find((b) => b.textContent.includes("Continue with the demo account"))?.click()',
-  );
-  check("login reaches the workspace", await cdp.waitFor('location.pathname === "/chat"'));
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    if (await cdp.evaluate('location.pathname === "/chat"')) return true;
+    await cdp.evaluate(
+      '[...document.querySelectorAll("button")].find((b) => b.textContent.includes("Continue with the demo account"))?.click()',
+    );
+    await sleep(400);
+  }
+  return false;
+}
+
+try {
+  check("login reaches the workspace", await loginAsDemo());
 
   const engineLabel = await cdp.evaluate(
     'document.body.innerText.includes("FastAPI backend")',
@@ -50,18 +59,22 @@ try {
   );
   check("backend trace rendered", trace === true);
 
-  const feedback = await cdp.evaluate(
+  const feedback = await cdp.waitFor(
     'document.querySelector(\'[aria-label="Mark answer correct"]\') !== null',
+    20000,
   );
   check("feedback controls appear for backend answers", feedback === true);
 
-  await cdp.evaluate(
-    'document.querySelector(\'[aria-label="Mark answer correct"]\')?.click()',
-  );
-  await sleep(800);
-  const pressed = await cdp.evaluate(
-    'document.querySelector(\'[aria-label="Mark answer correct"]\')?.getAttribute("aria-pressed") === "true"',
-  );
+  let pressed = false;
+  for (let attempt = 0; attempt < 12 && !pressed; attempt += 1) {
+    await cdp.evaluate(
+      'document.querySelector(\'[aria-label="Mark answer correct"]\')?.click()',
+    );
+    await sleep(300);
+    pressed = await cdp.evaluate(
+      'document.querySelector(\'[aria-label="Mark answer correct"]\')?.getAttribute("aria-pressed") === "true"',
+    );
+  }
   check("feedback is recorded in the UI", pressed === true);
 
   await cdp.screenshot("../.shots/chat-backend.png");

@@ -292,6 +292,8 @@ export function ChatWorkspace() {
 
   const submitFeedback = useCallback(
     async (message: ChatMessage, correct: boolean) => {
+      // One label per answer: a second click would double-count in the TSO update.
+      if (feedback[message.id]) return;
       setFeedback((previous) => ({ ...previous, [message.id]: correct ? "up" : "down" }));
       if (!engine.feedback || !message.meta?.traceId) return;
       try {
@@ -300,7 +302,7 @@ export function ChatWorkspace() {
         // Keep the local state; the next feedback attempt will retry.
       }
     },
-    [engine],
+    [engine, feedback],
   );
 
   const messages = activeSession?.messages ?? [];
