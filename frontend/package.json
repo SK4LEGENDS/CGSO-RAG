@@ -10,7 +10,9 @@
     "build": "next build",
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "smoke:auth": "node scripts/smoke-auth.mjs",
+    "shots:auth": "node scripts/shots-auth.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.3",

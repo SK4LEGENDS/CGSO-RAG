@@ -1,6 +1,6 @@
 # CGSO-RAG 2.0 — UI Plan
 
-**Status:** Phase 2 complete — full landing page shipped; auth is next
+**Status:** Phase 3 complete — landing, auth and protected workspace shell shipped; chat workspace is next
 **Workspace:** `D:\VIT\SET_Conference\2.0\Dev` (empty — greenfield)
 **Reference build:** `D:\VIT\SET_Conference\1.0\CGSO-RAG` (Next.js 14 + Tailwind 3 + FastAPI/SSE)
 **Problem statement:** `D:\VIT\SET_Conference\2.0\Docs\PS.docx`
@@ -331,5 +331,27 @@ Known gaps (expected at this phase):
   numbers.
 - FAQ is an accessible disclosure group (`aria-expanded` / `aria-controls`, grid-row animation).
 - Verified: `next build` clean, `tsc --noEmit` clean, screenshots at 1440px and 500px.
+
+### Phase 3 — Auth ✅
+- `lib/auth/client.ts` defines the swappable `AuthClient`; `lib/auth/mock.ts` is the demo
+  implementation (salted SHA-256 hashes via Web Crypto, 1-day or 30-day session, seeded demo user).
+- `context/auth-context.tsx` exposes `{ user, status, signIn, signUp, signInAsDemo, signOut,
+  requestPasswordReset }`; root layout mounts the provider so the header reflects the session.
+- Pages: `/login`, `/signup`, `/forgot-password` in a split-screen `(auth)` layout, plus the
+  protected `(app)` group with `/chat` and `/settings`.
+- Validation is zod schemas in `lib/validation.ts` shared by react-hook-form (`zodResolver`),
+  including a password rules checklist and strength meter.
+- Guard: `RequireAuth` handles the localStorage session; `middleware.ts` is written for the future
+  httpOnly-cookie adapter and currently passes through in demo mode.
+- Sign-out navigates with a full load to avoid a race where the protected layout bounces to
+  `/login` before the router can return to `/`.
+- Headless CDP smoke test (`npm run smoke:auth`) covers 12 behaviours — signup, session
+  persistence, guard redirect, `?next` handling, login, sign-out, demo account and invalid input —
+  all passing.
+
+Known gaps at this phase:
+- `/chat` is a signed-in placeholder; the thread, composer, confidence panel and thresholds are
+  Phase 4–5.
+
 
 

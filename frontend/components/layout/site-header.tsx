@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, LayoutGrid, LogOut, Menu, MessageSquare, Settings, X } from "lucide-react";
+import { ChevronDown, LogOut, Menu, MessageSquare, Settings, X } from "lucide-react";
 import { cn } from "@/lib/cn";
-import type { AuthUser } from "@/lib/types";
+import { useAuth } from "@/context/auth-context";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Logo } from "@/components/layout/logo";
 
@@ -26,12 +26,8 @@ function initials(name: string): string {
   );
 }
 
-export interface SiteHeaderProps {
-  user?: AuthUser | null;
-  onSignOut?: () => void;
-}
-
-export function SiteHeader({ user = null, onSignOut }: SiteHeaderProps) {
+export function SiteHeader() {
+  const { user, signOut } = useAuth();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -67,6 +63,15 @@ export function SiteHeader({ user = null, onSignOut }: SiteHeaderProps) {
     setMenuOpen(false);
     menuButtonRef.current?.focus();
   }, []);
+
+  const handleSignOut = useCallback(async () => {
+    setAccountOpen(false);
+    setMenuOpen(false);
+    await signOut();
+    // A full load clears the auth guard race: the protected layout would otherwise
+    // bounce to /login before the router can return the user to the landing page.
+    window.location.assign("/");
+  }, [signOut]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -189,7 +194,7 @@ export function SiteHeader({ user = null, onSignOut }: SiteHeaderProps) {
                       role="menuitem"
                       onClick={() => {
                         setAccountOpen(false);
-                        onSignOut?.();
+                        void handleSignOut();
                       }}
                       className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-navy transition-colors hover:bg-coral/10 hover:text-coral-deep"
                     >
@@ -297,8 +302,7 @@ export function SiteHeader({ user = null, onSignOut }: SiteHeaderProps) {
                     variant="outline"
                     className="w-full"
                     onClick={() => {
-                      onSignOut?.();
-                      closeMenu();
+                      void handleSignOut();
                     }}
                   >
                     <LogOut aria-hidden="true" className="size-4" />
