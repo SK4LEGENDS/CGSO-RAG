@@ -7,7 +7,7 @@ from cgso_rag.core.types import ClaimCheck, Source
 THRESHOLDS = Thresholds(high=0.80, mid=0.55, low=0.35)
 
 
-class AcceptingJev:
+class AcceptingRouter:
     name = "stub"
 
     async def propose(self, state: dict) -> dict[str, float]:
@@ -20,12 +20,12 @@ class AcceptingJev:
         return True
 
 
-class DeadJev(AcceptingJev):
+class DeadRouter(AcceptingRouter):
     async def propose(self, state: dict) -> None:
         return None
 
 
-class ExplodingJev(AcceptingJev):
+class ExplodingRouter(AcceptingRouter):
     async def propose(self, state: dict) -> dict[str, float]:
         raise RuntimeError("boom")
 
@@ -47,49 +47,49 @@ def test_allowed_actions_are_bounded_by_thresholds() -> None:
     assert "accept" not in allowed_actions(0.79, THRESHOLDS)
 
 
-async def test_jev_cannot_accept_below_the_high_threshold() -> None:
+async def test_router_cannot_accept_below_the_high_threshold() -> None:
     proposal = await decide(
         question="test",
         confidence=0.60,
         thresholds=THRESHOLDS,
         query_class="factoid",
-        jev=AcceptingJev(),
+        router=AcceptingRouter(),
     )
     assert proposal.action != "accept"
-    assert proposal.source == "jev"
+    assert proposal.source == "model"
 
 
-async def test_jev_can_accept_above_the_high_threshold() -> None:
+async def test_router_can_accept_above_the_high_threshold() -> None:
     proposal = await decide(
         question="test",
         confidence=0.95,
         thresholds=THRESHOLDS,
         query_class="factoid",
-        jev=AcceptingJev(),
+        router=AcceptingRouter(),
     )
     assert proposal.action == "accept"
 
 
-async def test_missing_jev_falls_back_to_rules() -> None:
+async def test_missing_router_falls_back_to_rules() -> None:
     proposal = await decide(
         question="test",
         confidence=0.90,
         thresholds=THRESHOLDS,
         query_class="factoid",
-        jev=DeadJev(),
+        router=DeadRouter(),
     )
     assert proposal.source == "rules"
     assert proposal.fallback is True
     assert proposal.action == "accept"
 
 
-async def test_erroring_jev_falls_back_without_raising() -> None:
+async def test_erroring_router_falls_back_without_raising() -> None:
     proposal = await decide(
         question="test",
         confidence=0.10,
         thresholds=THRESHOLDS,
         query_class="factoid",
-        jev=ExplodingJev(),
+        router=ExplodingRouter(),
     )
     assert proposal.fallback is True
     assert proposal.action == "regenerate"

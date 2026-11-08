@@ -4,7 +4,7 @@ One Python service that orchestrates the pipeline. FastAPI is a thin wrapper; th
 pipeline is a plain package so the API and the experiments run the exact same code.
 
 ```
-Question → QCC → retrieve (BM25 + dense, RRF) → draft → CCE (ETS/SCS/RSG) → CDG (Jev + thresholds) → act
+Question → QCC → retrieve (BM25 + dense, RRF) → draft → CCE (ETS/SCS/RSG) → CDG (RSI-Jev + thresholds) → act
                                                                                      ↓
                                                                             SQLite + JSONL trace → TSO
 ```
@@ -22,8 +22,8 @@ uvicorn cgso_rag.api.app:app --reload --port 8000
 Docs at `http://127.0.0.1:8000/docs`.
 
 The default configuration runs fully offline: a deterministic extractive generator
-(`mock`) and a deterministic routing model (`mock-jev`). No GPU, no API key and no
-model download are required to exercise the whole pipeline.
+(`mock`) and a deterministic routing model (`mock-router`). No GPU, no model download
+and no API key are required to exercise the whole pipeline.
 
 ## Endpoints
 
@@ -33,7 +33,7 @@ model download are required to exercise the whole pipeline.
 | `GET /query/stream` | Same, as SSE (`stage` events, then `result`) |
 | `POST /feedback` | `{traceId, correct}` — feeds the threshold optimizer |
 | `GET /thresholds` | Current per-class thresholds |
-| `GET /health` | Provider names, index size, Jev reachability |
+| `GET /health` | Provider names, index size, router reachability |
 
 ```bash
 curl -X POST localhost:8000/query -H "Content-Type: application/json" \
@@ -43,7 +43,7 @@ curl -X POST localhost:8000/query -H "Content-Type: application/json" \
 ## What is real, what is pluggable
 
 Real and tested: BM25, RRF fusion, dense cosine retrieval, entropy-trend and
-self-consistency maths, lazy SCS, threshold gate, Jev fallback, cost budget,
+self-consistency maths, lazy SCS, threshold gate, RSI-Jev fallback, cost budget,
 SQLite/JSONL persistence, per-class threshold updates, SSE.
 
 Pluggable behind one interface each:
@@ -51,7 +51,7 @@ Pluggable behind one interface each:
 | Component | Default | Production option |
 | --- | --- | --- |
 | `LLM` | `MockLLM` (extractive, simulated log-probs) | `OllamaLLM` (`CGSO_LLM_PROVIDER=ollama`), `OpenAILLM` for any OpenAI-compatible endpoint with log-probs |
-| `JevClient` | `MockJev` (deterministic probabilities) | `HttpJev` (`CGSO_JEV_PROVIDER=http`), disk-cached with a 2 s timeout and rule fallback |
+| `RouterClient` | `MockRouter` (deterministic probabilities) | `RSIJevHTTPRouter` (`CGSO_ROUTER_PROVIDER=http`, Jev-compatible server) or `RSIJevInProcessRouter` (`rsijev.Decider`, open weights) |
 | Embeddings | `HashingEmbedder` (no torch) | swap the class; the index format is unchanged |
 
 `entropy_source` is recorded on every generation: only providers that return real
@@ -79,8 +79,8 @@ ruff check .
 ## Configuration
 
 `configs/default.yaml` holds thresholds, weights, budgets and provider settings.
-Environment overrides: `CGSO_LLM_PROVIDER`, `CGSO_JEV_PROVIDER`, `CGSO_JEV_BASE_URL`,
-`CGSO_JEV_MODEL`, `CGSO_SQLITE_PATH`, `CGSO_TRACE_DIR`, `CGSO_CONFIG`.
+Environment overrides: `CGSO_LLM_PROVIDER`, `CGSO_ROUTER_PROVIDER`, `CGSO_ROUTER_BASE_URL`,
+`CGSO_ROUTER_MODEL`, `CGSO_ROUTER_CHECKPOINT`, `CGSO_SQLITE_PATH`, `CGSO_TRACE_DIR`, `CGSO_CONFIG`.
 
 ## NCM (offline evaluation arm)
 
@@ -100,17 +100,35 @@ git clone https://github.com/HazyResearch/ncm vendor/ncm
 The repo's own `evaluate.py` requires CUDA; `scripts/ncm_spike.py` loads the same checkpoints
 directly on CPU.
 
-## Secrets
+## RSI-Jev (routing)
 
-Copy `.env.example` to `.env` (git-ignored) and set `JEV_API_KEY` for the live routing model.
-The config loads it at import time; keys are never sent to the browser.
+The gate's routing model is [RSI-Jev](https://github.com/Shanghua-Gao/RSI-Jev) — an
+open-weight, typed-decision model (code MIT, weights Apache-2.0) that speaks Jev's
+API: a state plus typed questions (`noul`, `choice`, `score`), one forward pass,
+probabilities for every option.
 
-Jev is a **decisions** model, not a chat model. It is served from
-`POST https://openrouter.ai/api/alpha/decisions` with typed questions (`choice` for the gate,
-`noul` for claim support); `/chat/completions` rejects it with a 400. The adapter sends those
-payloads directly. If the account has no credits the endpoint returns 402, the adapter trips a
-60-second circuit breaker, and the gate falls back to thresholds — `/health` shows the reason in
-`jevError`.
+```bash
+pip install "rsi-jev @ git+https://github.com/Shanghua-Gao/RSI-Jev"
+rsi-jev serve v7.0-vl-4b --port 8000
+# then in .env:
+# CGSO_ROUTER_PROVIDER=http
+# CGSO_ROUTER_BASE_URL=http://127.0.0.1:8000
+```
+
+The gate sends a `choice` question over the four actions; claim checks send a `noul`
+question and compare `noul` against `router.claim_threshold`.
+
+Two transports, no API key either way:
+
+| provider | use |
+| --- | --- |
+| `http` | talks to `rsi-jev serve` on `POST /v1/systemone` (recommended; GPU host) |
+| `inprocess` | `rsijev.Decider` in this process — works on CPU, but a 4B forward pass is slow |
+| `mock` | deterministic default for tests, CI and the offline demo |
+
+If the server is absent or slow, the adapter falls back to the rule gate within one
+connect timeout, trips a 30-second breaker, and `/health` reports the reason in
+`routerError`. A dead router costs ~0.5 s on the first request, not per gate pass.
 
 ## Deliberately excluded
 

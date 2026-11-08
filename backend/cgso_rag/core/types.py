@@ -66,7 +66,7 @@ class ClaimCheck(BaseModel):
 
 class GateProposal(BaseModel):
     action: Action
-    source: Literal["jev", "rules"]
+    source: Literal["model", "rules"]
     probabilities: dict[str, float] = Field(default_factory=dict)
     fired_threshold: float
     reason: str
@@ -95,7 +95,7 @@ class PipelineResult(BaseModel):
     abstained: bool = False
     used_retrieval: bool = True
     scs_skipped: bool = False
-    gate_source: Literal["jev", "rules"] = "rules"
+    gate_source: Literal["model", "rules"] = "rules"
 
     def summary(self) -> dict[str, object]:
         return {

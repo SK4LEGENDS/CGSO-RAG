@@ -1,8 +1,8 @@
 """CDG — the decision gate.
 
-The thresholds bound what the routing model is allowed to choose. Jev ranks the
-allowed actions; if it times out or returns junk, the rule-based gate takes over
-and the response records that it did.
+The thresholds bound what the routing model is allowed to choose. RSI-Jev ranks
+the allowed actions; if it times out or returns junk, the rule-based gate takes
+over and the response records that it did.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import logging
 from typing import Any
 
 from cgso_rag.config import Thresholds
-from cgso_rag.core.jev import JevClient
+from cgso_rag.core.rsi_jev import RouterClient
 from cgso_rag.core.types import Action, GateProposal, QueryClass
 
 logger = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ async def decide(
     confidence: float,
     thresholds: Thresholds,
     query_class: QueryClass,
-    jev: JevClient,
+    router: RouterClient,
     extra: dict[str, Any] | None = None,
 ) -> GateProposal:
     fallback_action, fired = rule_action(confidence, thresholds)
@@ -58,9 +58,9 @@ async def decide(
     }
 
     try:
-        probabilities = await jev.propose(state)
+        probabilities = await router.propose(state)
     except Exception as error:  # noqa: BLE001 - the gate must never fail the request
-        logger.warning("jev proposal failed: %s", error)
+        logger.warning("rsi-jev proposal failed: %s", error)
         probabilities = None
 
     if not probabilities:
@@ -69,7 +69,7 @@ async def decide(
             source="rules",
             probabilities={},
             fired_threshold=fired,
-            reason=f"rule gate at C={confidence:.3f} (Jev unavailable)",
+            reason=f"rule gate at C={confidence:.3f} (RSI-Jev unavailable)",
             fallback=True,
         )
 
@@ -85,18 +85,18 @@ async def decide(
             source="rules",
             probabilities=probabilities,
             fired_threshold=fired,
-            reason="Jev ranked no allowed action; rule gate used",
+            reason="RSI-Jev ranked no allowed action; rule gate used",
             fallback=True,
         )
 
     action, probability = ranked[0]
     return GateProposal(
         action=action,  # type: ignore[arg-type]
-        source="jev",
+        source="model",
         probabilities=probabilities,
         fired_threshold=fired,
         reason=(
-            f"Jev chose {action} (p={probability:.2f}) within the "
+            f"RSI-Jev chose {action} (p={probability:.2f}) within the "
             f"{'accept' if confidence >= thresholds.high else 'lower'} band at C={confidence:.3f}"
         ),
         fallback=False,

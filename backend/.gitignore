@@ -10,9 +10,11 @@ __pycache__/
 data/indexes/
 data/logs/
 data/results/
-data/jev_cache/
+data/router_cache/
 data/ncm/
 data/state.sqlite3
 data/state.sqlite3-*
 
 .env
+
+*.log

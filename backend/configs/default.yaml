@@ -1,7 +1,7 @@
 # CGSO-RAG 2.0 — default configuration.
 # Every value here is loaded once at startup and can be overridden with env vars:
-#   CGSO_LLM_PROVIDER, CGSO_JEV_PROVIDER, CGSO_JEV_BASE_URL, CGSO_JEV_MODEL,
-#   CGSO_JEV_API_KEY, CGSO_CONFIG
+#   CGSO_LLM_PROVIDER, CGSO_ROUTER_PROVIDER, CGSO_ROUTER_BASE_URL,
+#   CGSO_ROUTER_MODEL, CGSO_ROUTER_CHECKPOINT, CGSO_CONFIG
 
 qcc:
   # A query whose rarest entity is absent from the corpus forces retrieval.
@@ -45,17 +45,20 @@ generation:
   openai_base_url: https://openrouter.ai/api/v1
   openai_api_key_env: OPENROUTER_API_KEY
 
-jev:
-  provider: mock            # mock | http
-  base_url: https://openrouter.ai/api/v1
-  # Jev is a decisions model: it is served from the Alpha.Decisions endpoint,
-  # not from /chat/completions.
-  decisions_url: https://openrouter.ai/api/alpha/decisions
-  model: typesafe/jev-1.13
+# RSI-Jev — open-weight typed-decision model (code MIT, weights Apache-2.0).
+# It speaks Jev's API, so `rsi-jev serve` can sit behind the same interface.
+router:
+  provider: mock            # mock | http | inprocess
+  base_url: http://127.0.0.1:8000
+  model: jev-latest         # alias accepted by `rsi-jev serve`
+  checkpoint: v7.0-vl-4b    # used by the in-process transport
+  effort: auto
+  device: cpu
   timeout_s: 2.0
-  claim_threshold: 0.5      # calibrated by scripts/calibrate_jev.py
-  cache_dir: data/jev_cache
-  api_key_env: JEV_API_KEY
+  health_timeout_s: 1.0
+  claim_threshold: 0.5      # calibrated by scripts/calibrate_router.py
+  cache_dir: data/router_cache
+  api_key_env: RSIJEV_API_KEY
 
 storage:
   sqlite_path: data/state.sqlite3

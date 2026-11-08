@@ -19,7 +19,7 @@ def config(tmp_path: Path) -> AppConfig:
     config.storage.trace_dir = str(tmp_path / "logs")
     config.retrieval.index_dir = str(tmp_path / "indexes")
     config.retrieval.corpus_path = str(BACKEND_ROOT / "data" / "corpus" / "corpus.jsonl")
-    config.jev.cache_dir = str(tmp_path / "jev_cache")
+    config.router.cache_dir = str(tmp_path / "router_cache")
     return config
 
 

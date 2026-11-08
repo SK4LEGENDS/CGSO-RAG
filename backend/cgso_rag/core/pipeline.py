@@ -22,8 +22,8 @@ from cgso_rag.core import confidence as cce
 from cgso_rag.core import qcc
 from cgso_rag.core.gate import decide
 from cgso_rag.core.generation import LLM, GenerationRequest
-from cgso_rag.core.jev import JevClient
 from cgso_rag.core.retrieval import HybridRetriever, RetrievalResult
+from cgso_rag.core.rsi_jev import RouterClient
 from cgso_rag.core.tso import ThresholdOptimizer
 from cgso_rag.core.types import (
     Action,
@@ -83,13 +83,13 @@ class Pipeline:
         config: AppConfig,
         retriever: HybridRetriever,
         llm: LLM,
-        jev: JevClient,
+        router: RouterClient,
         tso: ThresholdOptimizer,
     ) -> None:
         self.config = config
         self.retriever = retriever
         self.llm = llm
-        self.jev = jev
+        self.router = router
         self.tso = tso
         self.embedder = retriever.embedder
 
@@ -300,7 +300,7 @@ class Pipeline:
                 confidence=confidence_value,
                 thresholds=thresholds,
                 query_class=query_class,
-                jev=self.jev,
+                router=self.router,
                 extra={
                     "query_class_reason": classification.reason,
                     "retrievals": budget.retrievals,
@@ -341,7 +341,7 @@ class Pipeline:
                 await emit("verify", {"claims": len(split_claims(answer))})
                 claims = []
                 for claim in split_claims(answer):
-                    check = await self.jev.verify_claim(claim, sources)
+                    check = await self.router.verify_claim(claim, sources)
                     claims.append(check)
                     if not check.supported:
                         notes.append(f"unsupported claim: {claim[:80]}")

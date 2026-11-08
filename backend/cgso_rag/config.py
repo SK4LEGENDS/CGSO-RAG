@@ -91,15 +91,20 @@ class GenerationConfig(BaseModel):
     openai_api_key_env: str = "OPENROUTER_API_KEY"
 
 
-class JevConfig(BaseModel):
-    provider: Literal["mock", "http"] = "mock"
-    base_url: str = "https://openrouter.ai/api/v1"
-    decisions_url: str = "https://openrouter.ai/api/alpha/decisions"
-    model: str = "typesafe/jev-1.13"
+class RouterConfig(BaseModel):
+    """RSI-Jev: open-weight typed-decision model that speaks Jev's API."""
+
+    provider: Literal["mock", "http", "inprocess"] = "mock"
+    base_url: str = "http://127.0.0.1:8000"
+    model: str = "jev-latest"          # alias accepted by `rsi-jev serve`
+    checkpoint: str = "v7.0-vl-4b"     # checkpoint for the in-process transport
+    effort: str = "auto"
+    device: str = "cpu"
     timeout_s: float = 2.0
+    health_timeout_s: float = 1.0
     claim_threshold: float = 0.5
-    cache_dir: str = "data/jev_cache"
-    api_key_env: str = "JEV_API_KEY"
+    cache_dir: str = "data/router_cache"
+    api_key_env: str = "RSIJEV_API_KEY"
 
 
 class StorageConfig(BaseModel):
@@ -125,7 +130,7 @@ class AppConfig(BaseModel):
     confidence: ConfidenceConfig = ConfidenceConfig()
     budgets: BudgetConfig = BudgetConfig()
     generation: GenerationConfig = GenerationConfig()
-    jev: JevConfig = JevConfig()
+    router: RouterConfig = RouterConfig()
     storage: StorageConfig = StorageConfig()
     server: ServerConfig = ServerConfig()
 
@@ -137,12 +142,14 @@ class AppConfig(BaseModel):
 def _apply_env(config: AppConfig) -> AppConfig:
     if provider := os.getenv("CGSO_LLM_PROVIDER"):
         config.generation.provider = provider  # type: ignore[assignment]
-    if provider := os.getenv("CGSO_JEV_PROVIDER"):
-        config.jev.provider = provider  # type: ignore[assignment]
-    if base_url := os.getenv("CGSO_JEV_BASE_URL"):
-        config.jev.base_url = base_url
-    if model := os.getenv("CGSO_JEV_MODEL"):
-        config.jev.model = model
+    if provider := os.getenv("CGSO_ROUTER_PROVIDER"):
+        config.router.provider = provider  # type: ignore[assignment]
+    if base_url := os.getenv("CGSO_ROUTER_BASE_URL"):
+        config.router.base_url = base_url
+    if model := os.getenv("CGSO_ROUTER_MODEL"):
+        config.router.model = model
+    if checkpoint := os.getenv("CGSO_ROUTER_CHECKPOINT"):
+        config.router.checkpoint = checkpoint
     if sqlite_path := os.getenv("CGSO_SQLITE_PATH"):
         config.storage.sqlite_path = sqlite_path
     if trace_dir := os.getenv("CGSO_TRACE_DIR"):

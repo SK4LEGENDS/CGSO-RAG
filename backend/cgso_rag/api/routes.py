@@ -154,13 +154,15 @@ async def thresholds(request: Request) -> ThresholdsResponse:
 @router.get("/health", response_model=HealthResponse)
 async def health(request: Request) -> HealthResponse:
     app = request.app
-    jev_reachable = await app.state.jev.health()
+    router_reachable = await app.state.router.health()
+    router_config = app.state.config.router
     return HealthResponse(
         status="ok",
         llm=app.state.llm.name,
-        jev=app.state.jev.name,
-        jev_reachable=jev_reachable,
-        jev_error=getattr(app.state.jev, "last_error", None),
+        router=app.state.router.name,
+        router_model=router_config.model,
+        router_reachable=router_reachable,
+        router_error=getattr(app.state.router, "last_error", None),
         documents=len(app.state.retriever.documents),
         embedder=app.state.retriever.embedder.name,
         vocabulary=len(app.state.retriever.vocabulary),

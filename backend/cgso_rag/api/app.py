@@ -36,15 +36,15 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         app.state.store = components.store
         app.state.tso = components.tso
         app.state.llm = components.llm
-        app.state.jev = components.jev
+        app.state.router = components.router
         app.state.pipeline = components.pipeline
 
         logger.info(
-            "ready — %d documents, embedder=%s, llm=%s, jev=%s",
+            "ready — %d documents, embedder=%s, llm=%s, router=%s",
             len(components.retriever.documents),
             components.retriever.embedder.name,
             components.llm.name,
-            components.jev.name,
+            components.router.name,
         )
         yield
 

@@ -143,9 +143,10 @@ class FeedbackResponse(ApiModel):
 class HealthResponse(ApiModel):
     status: str
     llm: str
-    jev: str
-    jev_reachable: bool
-    jev_error: str | None = None
+    router: str
+    router_model: str
+    router_reachable: bool
+    router_error: str | None = None
     documents: int
     embedder: str
     vocabulary: int

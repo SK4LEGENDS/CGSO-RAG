@@ -373,12 +373,12 @@ Known gaps at this phase:
 
 ### Phase 6 — FastAPI backend ✅
 - `backend/cgso_rag/core` is the pipeline package: QCC, hybrid retrieval (BM25 + hashed dense
-  embeddings, weighted RRF), generation providers, CCE, the Jev-backed gate with rule fallback,
+  embeddings, weighted RRF), generation providers, CCE, the RSI-Jev-backed gate with rule fallback,
   the action loop with a cost budget, TSO and persistence.
 - `backend/cgso_rag/api` is a thin FastAPI wrapper: `POST /query`, `GET /query/stream` (SSE),
   `POST /feedback`, `GET /thresholds`, `GET /health`; components load once in the lifespan.
 - Storage: SQLite for request summaries, feedback and per-class thresholds; daily JSONL for full
-  traces; disk cache for Jev calls.
+  traces; disk cache for router calls.
 - Offline jobs: `build_index`, `fit_weights` (numpy logistic regression), `run_experiment`,
   `run_ablations`, `make_tables`, guarded `make_figures`.
 - Verified: 51 pytest tests, ruff clean, a real `/query` → `/feedback` round trip, and a browser
@@ -386,8 +386,8 @@ Known gaps at this phase:
 
 ### Deliberate exclusions in the backend
 vLLM, bitsandbytes/CUDA, NCM, RAGAS, HuggingFace `datasets`, W&B/MLflow, Docker, PostgreSQL and
-scikit-learn were dropped: each adds weight without adding research value at this stage. The LLM,
-Jev and embedder are interfaces with a mock default, so installing any of them later is a
+scikit-learn were dropped: each adds weight without adding research value at this stage. The LLM
+and router are interfaces with a mock default, so installing any of them later is a
 configuration change rather than a rewrite.
 
 

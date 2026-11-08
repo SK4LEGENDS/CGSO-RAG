@@ -24,7 +24,7 @@ from cgso_rag.evaluation import best_scores  # noqa: E402
 from scripts.run_experiment import answers_for, load_dataset  # noqa: E402
 
 
-class NullJev:
+class NullRouter:
     """Simulates an unreachable routing model so the gate falls back to rules."""
 
     name = "null"
@@ -73,7 +73,7 @@ async def main() -> None:
 
             components = build_components(config)
             if variant == "rules_only":
-                components.pipeline.jev = NullJev()  # type: ignore[assignment]
+                components.pipeline.router = NullRouter()  # type: ignore[assignment]
 
             override = None
             if variant == "accept_all":
