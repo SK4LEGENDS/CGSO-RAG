@@ -59,7 +59,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang="en"
       className={`${inter.variable} ${fraunces.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="min-h-dvh bg-cream font-sans text-navy antialiased">{children}</body>
+      <body className="min-h-dvh bg-cream font-sans text-navy antialiased">
+        <noscript>
+          <style>{`.reveal{opacity:1 !important;transform:none !important}`}</style>
+        </noscript>
+        {children}
+      </body>
     </html>
   );
 }

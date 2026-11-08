@@ -1,6 +1,6 @@
 # CGSO-RAG 2.0 — UI Plan
 
-**Status:** Phase 1 complete — app shell, header, footer, tokens and primitives shipped
+**Status:** Phase 2 complete — full landing page shipped; auth is next
 **Workspace:** `D:\VIT\SET_Conference\2.0\Dev` (empty — greenfield)
 **Reference build:** `D:\VIT\SET_Conference\1.0\CGSO-RAG` (Next.js 14 + Tailwind 3 + FastAPI/SSE)
 **Problem statement:** `D:\VIT\SET_Conference\2.0\Docs\PS.docx`
@@ -318,4 +318,18 @@ Known gaps (expected at this phase):
 - `/login`, `/signup`, `/chat`, `/settings` are linked but not built — they 404 until Phases 3–5.
 - The header always renders signed out; `user` is a prop ready for `AuthContext`.
 - Screenshots live in `Dev/.shots` (git-ignored).
+
+### Phase 2 — Landing ✅
+- Nine sections in `components/marketing`: hero, signal strip, problem, pipeline, decision gate,
+  features, benchmarks, FAQ, final CTA, composed by `app/(marketing)/page.tsx`.
+- `Reveal` wraps sections in an IntersectionObserver fade-up, disabled under
+  `prefers-reduced-motion`, with a `<noscript>` fallback so content is never invisible without JS.
+- Decision gate is the signature section: navy full-bleed, four confidence bands on a
+  zero-to-one axis (coral → amber → blue → green) with θ_low / θ_mid / θ_high ticks aligned to
+  the segment boundaries, plus one card per gate action.
+- Benchmarks ship as a real comparison table with dashes and an “awaiting run” badge — no invented
+  numbers.
+- FAQ is an accessible disclosure group (`aria-expanded` / `aria-controls`, grid-row animation).
+- Verified: `next build` clean, `tsc --noEmit` clean, screenshots at 1440px and 500px.
+
 

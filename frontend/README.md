@@ -2,7 +2,7 @@
 
 Front-end for the confidence-gated RAG system. Next.js 15 App Router, TypeScript, Tailwind CSS v4.
 
-**Status:** Phase 1 complete — app shell, header, footer, design tokens, UI primitives.
+**Status:** Phase 2 complete — full landing page, app shell, header, footer, design tokens, UI primitives.
 See [`../PLAN.md`](../PLAN.md) for the full plan and phase list.
 
 ## Run
@@ -24,10 +24,12 @@ app/
   layout.tsx                 root layout, fonts, metadata
   globals.css                design tokens + base styles
   (marketing)/               public pages with SiteHeader + SiteFooter
-    page.tsx                 landing (Phase 1 preview state)
+    page.tsx                 landing — nine sections
     legal/{privacy,terms}
 components/
   layout/                    logo, site-header, site-footer
+  marketing/                 hero, signal-strip, problem, pipeline, decision-gate,
+                             features, benchmarks, faq, final-cta, reveal, section-heading
   ui/                        button, input, card, badge
 lib/                         cn(), shared types
 ```
