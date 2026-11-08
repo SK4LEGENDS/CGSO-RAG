@@ -2,7 +2,8 @@
 
 Front-end for the confidence-gated RAG system. Next.js 15 App Router, TypeScript, Tailwind CSS v4.
 
-**Status:** Phase 3 complete — landing, auth (sign in / sign up / reset), protected workspace shell.
+**Status:** Phase 5 complete — landing, auth (sign in / sign up / reset), chat workspace with
+streaming answers, confidence panel and thresholds.
 See [`../PLAN.md`](../PLAN.md) for the full plan and phase list.
 
 ## Auth
@@ -19,7 +20,20 @@ Demo account: `demo@cgsorag.dev` / `demo1234`.
 npm run build
 npx next start -p 3100          # in one shell
 npm run smoke:auth              # 12 headless checks over CDP
+npm run smoke:chat              # 16 headless checks over CDP
 ```
+
+Both suites drive a real headless Chrome over the DevTools Protocol — no Playwright dependency.
+
+## Chat workspace
+
+`/chat` is protected. Conversations, thresholds and the active session are stored per user in
+`localStorage` (`lib/chat/storage.ts`). The answer pipeline is a deterministic mock
+(`lib/chat/mock-engine.ts`) that emits four pipeline stages and then streams tokens, so the
+confidence panel behaves exactly as it will against the real FastAPI SSE endpoint.
+
+`AssistantMeta` on each answer carries the score, the three signals, the gate decision, the fired
+threshold, the model tier, latency and sources — the shape the real backend should return.
 
 ## Run
 

@@ -12,7 +12,9 @@
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "smoke:auth": "node scripts/smoke-auth.mjs",
-    "shots:auth": "node scripts/shots-auth.mjs"
+    "smoke:chat": "node scripts/smoke-chat.mjs",
+    "shots:auth": "node scripts/shots-auth.mjs",
+    "shots:chat": "node scripts/shots-chat.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.3",

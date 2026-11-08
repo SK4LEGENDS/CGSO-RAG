@@ -1,6 +1,6 @@
 # CGSO-RAG 2.0 — UI Plan
 
-**Status:** Phase 3 complete — landing, auth and protected workspace shell shipped; chat workspace is next
+**Status:** Phase 5 complete — landing, auth, full chat workspace and confidence panel shipped
 **Workspace:** `D:\VIT\SET_Conference\2.0\Dev` (empty — greenfield)
 **Reference build:** `D:\VIT\SET_Conference\1.0\CGSO-RAG` (Next.js 14 + Tailwind 3 + FastAPI/SSE)
 **Problem statement:** `D:\VIT\SET_Conference\2.0\Docs\PS.docx`
@@ -352,6 +352,25 @@ Known gaps (expected at this phase):
 Known gaps at this phase:
 - `/chat` is a signed-in placeholder; the thread, composer, confidence panel and thresholds are
   Phase 4–5.
+
+### Phase 4 + 5 — Chat workspace and confidence panel ✅
+- `lib/chat/` holds the types, a deterministic mock engine (`streamMockAnswer` emits
+  classify → draft → score → gate, then streams tokens) and per-user localStorage storage.
+- Workspace (`components/chat/chat-workspace.tsx`): conversation rail with search and grouping,
+  streamed thread with gate badges, stop/regenerate/copy, auto-scrolling composer, and a
+  responsive layout (rail and panel become sheets below `lg` / `xl`).
+- Confidence panel: gauge, fired threshold, query class, model tier, latency, ETS/SCS/RSG bars with
+  weights, live pipeline trace, source list with similarity scores and a source drawer.
+- Threshold sliders clamp to keep θ_low < θ_mid < θ_high and persist per user.
+- Headless CDP test (`npm run smoke:chat`): 16/16 checks — streaming, scoring, signals, trace,
+  sources, persistence across reload, threshold persistence, source drawer, new chat, stop, delete.
+
+### Deviations from the original plan
+- `/chat/[id]` was replaced by a single `/chat` route with the active conversation persisted per
+  user. Deep-linkable conversations can be added later without touching the data model.
+- Conversation rename is not implemented; create, select, search and delete are.
+- Sources open in a drawer from the panel rather than as inline citation chips in the answer.
+
 
 
 
