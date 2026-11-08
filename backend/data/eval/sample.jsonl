@@ -1,0 +1,10 @@
+{"id": "q1", "question": "What does C equal in the composite confidence estimator?", "answers": ["0.40 times ETS plus 0.35 times SCS plus 0.25 times RSG"]}
+{"id": "q2", "question": "How many retrievals does the cost budget allow?", "answers": ["three"]}
+{"id": "q3", "question": "Which gate action returns the answer immediately?", "answers": ["accept"]}
+{"id": "q4", "question": "What does the retrieval similarity gap measure?", "answers": ["how clearly the top retrieved passage beat the runner-up"]}
+{"id": "q5", "question": "Which model tiers does the pipeline route between?", "answers": ["8B, 14B and 30B-A3B"]}
+{"id": "q6", "question": "Where are full traces stored?", "answers": ["SQLite and JSONL files"]}
+{"id": "q7", "question": "What is the Jev call timeout?", "answers": ["two seconds"]}
+{"id": "q8", "question": "What happens when C falls below the low threshold?", "answers": ["regenerate"]}
+{"id": "q9", "question": "Why is self-consistency evaluated lazily?", "answers": ["it costs two extra generations"]}
+{"id": "q10", "question": "What does the query complexity classifier label each question as?", "answers": ["simple, factoid, multi-hop or open-ended"]}

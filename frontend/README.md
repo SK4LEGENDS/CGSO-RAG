@@ -28,12 +28,28 @@ Both suites drive a real headless Chrome over the DevTools Protocol — no Playw
 ## Chat workspace
 
 `/chat` is protected. Conversations, thresholds and the active session are stored per user in
-`localStorage` (`lib/chat/storage.ts`). The answer pipeline is a deterministic mock
-(`lib/chat/mock-engine.ts`) that emits four pipeline stages and then streams tokens, so the
-confidence panel behaves exactly as it will against the real FastAPI SSE endpoint.
+`localStorage` (`lib/chat/storage.ts`).
+
+Two answer engines share one interface (`lib/chat/engine.ts`):
+
+- **in-browser mock** — the default when `NEXT_PUBLIC_API_BASE_URL` is unset. Deterministic, works
+  with no server.
+- **FastAPI backend** — enabled by setting `NEXT_PUBLIC_API_BASE_URL`, e.g. in `.env.local`. The
+  UI streams `/query/stream` (SSE), renders the backend trace, and posts thumbs up/down to
+  `/feedback` so TSO can update its thresholds.
+
+## Connecting the backend
+
+```bash
+cp .env.local.example .env.local     # NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000
+npm run dev
+```
+
+Start the API first: `cd ../backend && .venv\Scripts\python -m uvicorn cgso_rag.api.app:app --port 8000`.
+Without the env var the UI silently uses the mock engine, which is why the demo still works offline.
 
 `AssistantMeta` on each answer carries the score, the three signals, the gate decision, the fired
-threshold, the model tier, latency and sources — the shape the real backend should return.
+threshold, model, latency and sources — the shape the backend returns over the wire.
 
 ## Run
 

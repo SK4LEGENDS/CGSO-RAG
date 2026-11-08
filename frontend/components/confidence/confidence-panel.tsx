@@ -91,7 +91,9 @@ export function ConfidencePanel({
                 <div>
                   <dt className="text-[9px] uppercase tracking-wide text-ink-muted">Latency</dt>
                   <dd className="mt-0.5 font-mono text-[10px] text-navy">
-                    {(meta.latencyMs / 1000).toFixed(1)}s
+                    {meta.latencyMs >= 1000
+                      ? `${(meta.latencyMs / 1000).toFixed(1)}s`
+                      : `${meta.latencyMs}ms`}
                   </dd>
                 </div>
               </dl>

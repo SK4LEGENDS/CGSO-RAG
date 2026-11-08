@@ -1,6 +1,6 @@
 # CGSO-RAG 2.0 — UI Plan
 
-**Status:** Phase 5 complete — landing, auth, full chat workspace and confidence panel shipped
+**Status:** Phase 6 complete — landing, auth, chat UI and the FastAPI backend are shipped and wired together
 **Workspace:** `D:\VIT\SET_Conference\2.0\Dev` (empty — greenfield)
 **Reference build:** `D:\VIT\SET_Conference\1.0\CGSO-RAG` (Next.js 14 + Tailwind 3 + FastAPI/SSE)
 **Problem statement:** `D:\VIT\SET_Conference\2.0\Docs\PS.docx`
@@ -370,6 +370,26 @@ Known gaps at this phase:
   user. Deep-linkable conversations can be added later without touching the data model.
 - Conversation rename is not implemented; create, select, search and delete are.
 - Sources open in a drawer from the panel rather than as inline citation chips in the answer.
+
+### Phase 6 — FastAPI backend ✅
+- `backend/cgso_rag/core` is the pipeline package: QCC, hybrid retrieval (BM25 + hashed dense
+  embeddings, weighted RRF), generation providers, CCE, the Jev-backed gate with rule fallback,
+  the action loop with a cost budget, TSO and persistence.
+- `backend/cgso_rag/api` is a thin FastAPI wrapper: `POST /query`, `GET /query/stream` (SSE),
+  `POST /feedback`, `GET /thresholds`, `GET /health`; components load once in the lifespan.
+- Storage: SQLite for request summaries, feedback and per-class thresholds; daily JSONL for full
+  traces; disk cache for Jev calls.
+- Offline jobs: `build_index`, `fit_weights` (numpy logistic regression), `run_experiment`,
+  `run_ablations`, `make_tables`, guarded `make_figures`.
+- Verified: 51 pytest tests, ruff clean, a real `/query` → `/feedback` round trip, and a browser
+  test proving the React UI streams from the backend and posts feedback (7/7 checks).
+
+### Deliberate exclusions in the backend
+vLLM, bitsandbytes/CUDA, NCM, RAGAS, HuggingFace `datasets`, W&B/MLflow, Docker, PostgreSQL and
+scikit-learn were dropped: each adds weight without adding research value at this stage. The LLM,
+Jev and embedder are interfaces with a mock default, so installing any of them later is a
+configuration change rather than a rewrite.
+
 
 
 

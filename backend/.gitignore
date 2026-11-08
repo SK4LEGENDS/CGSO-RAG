@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# generated at runtime
+data/indexes/
+data/logs/
+data/results/
+data/jev_cache/
+data/state.sqlite3
+data/state.sqlite3-*
+
+.env

@@ -16,9 +16,9 @@ import {
 import {
   SUGGESTED_PROMPTS,
   lastAssistantMeta,
-  streamMockAnswer,
   titleFromQuery,
 } from "@/lib/chat/mock-engine";
+import { getChatEngine } from "@/lib/chat/engine";
 import {
   loadActiveId,
   loadSessions,
@@ -42,11 +42,13 @@ const clamp = (value: number) => Math.round(Math.min(0.98, Math.max(0.02, value)
 
 export function ChatWorkspace() {
   const { user, signOut } = useAuth();
+  const engine = useMemo(() => getChatEngine(), []);
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [thresholds, setThresholds] = useState<Thresholds>(DEFAULT_THRESHOLDS);
   const [hydrated, setHydrated] = useState(false);
+  const [feedback, setFeedback] = useState<Record<string, "up" | "down">>({});
 
   const [query, setQuery] = useState("");
   const [streamingId, setStreamingId] = useState<string | null>(null);
@@ -190,7 +192,7 @@ export function ChatWorkspace() {
       };
 
       try {
-        const result = await streamMockAnswer({
+        const result = await engine.stream({
           query: text,
           thresholds,
           signal: controller.signal,
@@ -220,7 +222,7 @@ export function ChatWorkspace() {
         abortRef.current = null;
       }
     },
-    [activeId, streaming, thresholds, user],
+    [activeId, engine, streaming, thresholds, user],
   );
 
   const stop = useCallback(() => {
@@ -287,6 +289,19 @@ export function ChatWorkspace() {
     await signOut();
     window.location.assign("/");
   }, [signOut]);
+
+  const submitFeedback = useCallback(
+    async (message: ChatMessage, correct: boolean) => {
+      setFeedback((previous) => ({ ...previous, [message.id]: correct ? "up" : "down" }));
+      if (!engine.feedback || !message.meta?.traceId) return;
+      try {
+        await engine.feedback(message.meta.traceId, correct);
+      } catch {
+        // Keep the local state; the next feedback attempt will retry.
+      }
+    },
+    [engine],
+  );
 
   const messages = activeSession?.messages ?? [];
   const lastAssistantId = [...messages].reverse().find((message) => message.role === "assistant")?.id;
@@ -367,7 +382,7 @@ export function ChatWorkspace() {
               {activeSession?.title ?? "New conversation"}
             </p>
             <p className="truncate text-[10px] text-ink-muted">
-              Confidence-gated pipeline · demo mode
+              Confidence-gated pipeline · {engine.label}
             </p>
           </div>
 
@@ -442,6 +457,8 @@ export function ChatWorkspace() {
                     !streaming && message.id === lastAssistantId && message.status === "complete"
                   }
                   onRegenerate={regenerate}
+                  onFeedback={(correct) => void submitFeedback(message, correct)}
+                  feedback={feedback[message.id] ?? null}
                 />
               ))}
             </div>
@@ -454,6 +471,7 @@ export function ChatWorkspace() {
           onSubmit={() => void send(query)}
           onStop={stop}
           running={streaming}
+          modeLabel={engine.id === "remote" ? "FastAPI backend" : "in-browser mock pipeline"}
         />
       </div>
 

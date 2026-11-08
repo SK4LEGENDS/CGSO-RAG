@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, RotateCcw } from "lucide-react";
+import { Check, Copy, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { ChatMessage } from "@/lib/chat/types";
 import { GateBadge } from "@/components/confidence/gate-badge";
@@ -10,10 +10,14 @@ export function MessageBubble({
   message,
   canRegenerate,
   onRegenerate,
+  onFeedback,
+  feedback = null,
 }: {
   message: ChatMessage;
   canRegenerate: boolean;
   onRegenerate: () => void;
+  onFeedback?: (correct: boolean) => void;
+  feedback?: "up" | "down" | null;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -76,10 +80,46 @@ export function MessageBubble({
               C {message.meta.confidence.toFixed(2)} · θ {message.meta.firedThreshold.toFixed(2)}
             </span>
             <span className="font-mono text-[10px] text-ink-muted/70">
-              {message.meta.tier} · {(message.meta.latencyMs / 1000).toFixed(1)}s
+              {message.meta.tier} ·{" "}
+              {message.meta.latencyMs >= 1000
+                ? `${(message.meta.latencyMs / 1000).toFixed(1)}s`
+                : `${message.meta.latencyMs}ms`}
             </span>
 
             <div className="ml-auto flex items-center gap-0.5">
+              {onFeedback && message.meta?.traceId ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onFeedback(true)}
+                    aria-label="Mark answer correct"
+                    aria-pressed={feedback === "up"}
+                    className={cn(
+                      "flex size-7 items-center justify-center rounded-full transition-colors",
+                      feedback === "up"
+                        ? "bg-accept/15 text-accept"
+                        : "text-ink-muted hover:bg-navy/[0.05] hover:text-navy",
+                    )}
+                  >
+                    <ThumbsUp aria-hidden="true" className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onFeedback(false)}
+                    aria-label="Mark answer incorrect"
+                    aria-pressed={feedback === "down"}
+                    className={cn(
+                      "flex size-7 items-center justify-center rounded-full transition-colors",
+                      feedback === "down"
+                        ? "bg-coral/15 text-coral-deep"
+                        : "text-ink-muted hover:bg-navy/[0.05] hover:text-navy",
+                    )}
+                  >
+                    <ThumbsDown aria-hidden="true" className="size-3.5" />
+                  </button>
+                  <span aria-hidden="true" className="mx-1 h-4 w-px bg-bone" />
+                </>
+              ) : null}
               <button
                 type="button"
                 onClick={async () => {

@@ -21,7 +21,7 @@ export interface SourceRef {
 }
 
 export interface TraceStep {
-  id: "classify" | "draft" | "score" | "gate";
+  id: string;
   label: string;
   detail: string;
   atMs: number;
@@ -39,6 +39,8 @@ export interface AssistantMeta {
   tokens: number;
   sources: SourceRef[];
   trace: TraceStep[];
+  /** Present when the answer came from the FastAPI backend; enables feedback. */
+  traceId?: string;
 }
 
 export type MessageStatus = "streaming" | "complete" | "stopped" | "error";

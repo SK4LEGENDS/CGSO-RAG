@@ -1,0 +1,63 @@
+# CGSO-RAG 2.0 — default configuration.
+# Every value here is loaded once at startup and can be overridden with env vars:
+#   CGSO_LLM_PROVIDER, CGSO_JEV_PROVIDER, CGSO_JEV_BASE_URL, CGSO_JEV_MODEL,
+#   CGSO_JEV_API_KEY, CGSO_CONFIG
+
+qcc:
+  # A query whose rarest entity is absent from the corpus forces retrieval.
+  rare_entity_force_retrieval: true
+  rare_entity_min_token_length: 4
+
+retrieval:
+  top_k: 5
+  rrf_k: 60
+  embedding_dim: 384
+  index_dir: data/indexes
+  corpus_path: data/corpus/corpus.jsonl
+
+thresholds:
+  simple:     { high: 0.70, mid: 0.42, low: 0.22 }
+  factoid:    { high: 0.80, mid: 0.55, low: 0.35 }
+  multi-hop:  { high: 0.86, mid: 0.62, low: 0.40 }
+  open-ended: { high: 0.78, mid: 0.52, low: 0.32 }
+
+confidence:
+  # C = w1*ETS + w2*SCS + w3*RSG
+  weights: { ets: 0.40, scs: 0.35, rsg: 0.25 }
+  # Skip the two extra self-consistency generations when these both clear.
+  lazy_ets_threshold: 0.86
+  lazy_rsg_threshold: 0.84
+  scs_samples: 3
+  scs_prior: 0.78
+
+budgets:
+  max_retrievals: 3
+  max_regenerations: 2
+  max_llm_calls: 10
+  deadline_ms: 15000
+
+generation:
+  provider: mock            # mock | ollama | openai
+  model: qwen3:8b
+  temperature: 0.0
+  max_tokens: 400
+  ollama_base_url: http://127.0.0.1:11434
+  openai_base_url: https://openrouter.ai/api/v1
+  openai_api_key_env: OPENROUTER_API_KEY
+
+jev:
+  provider: mock            # mock | http
+  base_url: https://openrouter.ai/api/v1
+  model: jev
+  timeout_s: 2.0
+  cache_dir: data/jev_cache
+  api_key_env: JEV_API_KEY
+
+storage:
+  sqlite_path: data/state.sqlite3
+  trace_dir: data/logs
+
+server:
+  cors_origins:
+    - http://localhost:3000
+    - http://127.0.0.1:3000

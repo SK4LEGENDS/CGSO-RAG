@@ -10,12 +10,14 @@ export function Composer({
   onSubmit,
   onStop,
   running,
+  modeLabel = "in-browser mock",
 }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
   onStop: () => void;
   running: boolean;
+  modeLabel?: string;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -79,7 +81,7 @@ export function Composer({
         </div>
 
         <p className="mt-2 text-center text-[10px] text-ink-muted/70">
-          Answers come from a local mock pipeline · Enter to send · Shift+Enter for a new line
+          Answers come from the {modeLabel} · Enter to send · Shift+Enter for a new line
         </p>
       </div>
     </div>

@@ -13,6 +13,7 @@
     "format": "prettier --write .",
     "smoke:auth": "node scripts/smoke-auth.mjs",
     "smoke:chat": "node scripts/smoke-chat.mjs",
+    "smoke:remote": "node scripts/smoke-remote.mjs",
     "shots:auth": "node scripts/shots-auth.mjs",
     "shots:chat": "node scripts/shots-chat.mjs"
   },
