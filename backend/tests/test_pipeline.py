@@ -22,10 +22,12 @@ async def test_signals_are_populated(components) -> None:
     assert 0.0 <= result.signals.ets <= 1.0
     assert 0.0 <= result.signals.scs <= 1.0
     assert 0.0 <= result.signals.rsg <= 1.0
-    assert result.confidence == pytest.approx(
-        0.4 * result.signals.ets + 0.35 * result.signals.scs + 0.25 * result.signals.rsg,
-        abs=1e-3,
-    )
+    if result.scs_measured:
+        expected = 0.4 * result.signals.ets + 0.35 * result.signals.scs + 0.25 * result.signals.rsg
+    else:
+        # A single draft: C uses token confidence, grounding and RSG (weights sum to 1).
+        expected = 0.4 * result.signals.ets + 0.35 * result.signals.grounding + 0.25 * result.signals.rsg
+    assert result.confidence == pytest.approx(expected, abs=1e-3)
 
 
 async def test_simple_arithmetic_can_skip_retrieval(components) -> None:
@@ -82,3 +84,40 @@ async def test_trace_id_is_returned_and_unique(components) -> None:
     first = await components.pipeline.run("What is the decision gate?")
     second = await components.pipeline.run("What is the decision gate?")
     assert first.trace_id != second.trace_id
+
+
+async def test_reader_refusal_is_an_abstention_without_gate_or_verify(components) -> None:
+    from cgso_rag.core.generation import REFUSAL
+    from cgso_rag.core.types import Generation
+
+    class RefusingReader:
+        name = model = "refusing-reader"
+        calls = 0
+
+        async def generate(self, request):  # noqa: ANN001, ANN202
+            RefusingReader.calls += 1
+            return Generation(text=REFUSAL, token_logprobs=[-0.01] * 9, tokens=9, variant=request.variant)
+
+    class NoRouter:
+        def __getattr__(self, name: str):  # noqa: ANN204 - any router call fails the test
+            raise AssertionError(f"router.{name} must not be called for a refusal")
+
+    pipeline = components.pipeline
+    pipeline.llm, pipeline.router = RefusingReader(), NoRouter()
+    pipeline.config.generation.stream = False
+    result = await pipeline.run("Which model tiers does the pipeline route between?")
+
+    assert result.answer == REFUSAL
+    assert result.abstained and result.confidence == 0.0 and not result.claims
+    assert RefusingReader.calls == 1  # no self-consistency samples for a refusal
+    assert "verify" not in [step.id for step in result.trace]
+    assert result.signals.ets > 0.9
+
+
+def test_refusal_detection_ignores_citations_and_case() -> None:
+    from cgso_rag.core.generation import is_refusal
+
+    assert is_refusal("The provided passages do not contain the answer.")
+    assert is_refusal("the provided passages do not contain the answer [2]")
+    assert not is_refusal("Rome [3].")
+    assert not is_refusal("The provided passages do not contain the answer, but Rome is likely.")

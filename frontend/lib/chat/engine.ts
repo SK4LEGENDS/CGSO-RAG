@@ -5,9 +5,15 @@ import { isRemoteEnabled, sendFeedback, streamRemoteAnswer } from "@/lib/chat/re
 export interface StreamOptions {
   query: string;
   thresholds: Thresholds;
+  /** Library documents to search; empty means all. The mock engine ignores it. */
+  sources?: string[];
   signal: AbortSignal;
   onStage: (stage: GateStage, partial: Partial<AssistantMeta>) => void;
   onDelta: (delta: string) => void;
+  /** A new draft is starting: discard any text streamed for the previous attempt. */
+  onReset?: () => void;
+  /** The final answer, which replaces the streamed text (verification may change it). */
+  onFinal?: (text: string) => void;
 }
 
 export interface ChatEngine {

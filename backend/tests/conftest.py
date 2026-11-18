@@ -15,9 +15,11 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture()
 def config(tmp_path: Path) -> AppConfig:
     config = load_config()
-    config.storage.sqlite_path = str(tmp_path / "state.sqlite3")
-    config.storage.trace_dir = str(tmp_path / "logs")
-    config.retrieval.index_dir = str(tmp_path / "indexes")
+    # Tests must never load the 7B model or the RSI-Jev weights, even when .env selects them.
+    config.generation.provider = "mock"
+    config.router.provider = "mock"
+    config.budgets.deadline_ms = 15000
+    config.storage.lancedb_path = str(tmp_path / "lancedb")
     config.retrieval.corpus_path = str(BACKEND_ROOT / "data" / "corpus" / "corpus.jsonl")
     config.router.cache_dir = str(tmp_path / "router_cache")
     return config

@@ -17,7 +17,7 @@ export function Logo({
   return (
     <Link
       href={href}
-      aria-label="CGSO-RAG home"
+      aria-label="Pluto home"
       className={cn("group inline-flex items-center gap-2.5 rounded-lg", className)}
     >
       <span
@@ -42,9 +42,7 @@ export function Logo({
             inverse ? "text-cream" : "text-navy",
           )}
         >
-          CGSO
-          <span className="text-coral">-</span>
-          RAG
+          Pluto
         </span>
       ) : null}
     </Link>

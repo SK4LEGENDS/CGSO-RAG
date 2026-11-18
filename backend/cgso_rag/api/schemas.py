@@ -41,6 +41,8 @@ class QueryRequest(ApiModel):
     theta_high: float | None = Field(default=None, ge=0.0, le=1.0)
     theta_mid: float | None = Field(default=None, ge=0.0, le=1.0)
     theta_low: float | None = Field(default=None, ge=0.0, le=1.0)
+    # Documents the question is scoped to. None or empty means all indexed documents.
+    sources: list[str] | None = None
 
     @model_validator(mode="after")
     def _validate_overrides(self) -> QueryRequest:
@@ -64,6 +66,7 @@ class SignalsOut(ApiModel):
     ets: float
     scs: float
     rsg: float
+    grounding: float = 0.0
 
 
 class SourceOut(ApiModel):
@@ -110,6 +113,10 @@ class QueryResponse(ApiModel):
     abstained: bool
     used_retrieval: bool
     scs_skipped: bool
+    scs_measured: bool = True
+    groundedness: str = ""
+    truncated: bool = False
+    unverified: bool = False
     gate_source: str
 
     @classmethod
@@ -147,7 +154,11 @@ class HealthResponse(ApiModel):
     router_model: str
     router_reachable: bool
     router_error: str | None = None
-    documents: int
+    documents: int  # retrievable chunks (kept for older clients)
+    chunks: int
+    sources: int
+    security_flags: int
+    warm_up: str = "idle"  # idle | loading | ready | failed: <reason>
     embedder: str
     vocabulary: int
     thresholds: dict[str, ThresholdRow]

@@ -12,12 +12,15 @@ export function MessageBubble({
   onRegenerate,
   onFeedback,
   feedback = null,
+  progress,
 }: {
   message: ChatMessage;
   canRegenerate: boolean;
   onRegenerate: () => void;
   onFeedback?: (correct: boolean) => void;
   feedback?: "up" | "down" | null;
+  /** What the pipeline is doing right now, shown while the answer is still being written. */
+  progress?: string;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -45,7 +48,18 @@ export function MessageBubble({
       <div className="min-w-0 flex-1">
         <div className="rounded-2xl rounded-tl-md border border-bone/80 bg-surface px-4 py-3">
           {paragraphs.length === 0 && message.status === "streaming" ? (
-            <p className="text-sm text-ink-muted">Thinking…</p>
+            <p role="status" className="flex items-center gap-2.5 text-sm text-ink-muted">
+              <span className="flex items-center gap-1" aria-hidden="true">
+                {[0, 1, 2].map((dot) => (
+                  <span
+                    key={dot}
+                    className="size-1.5 animate-bounce rounded-full bg-coral"
+                    style={{ animationDelay: `${dot * 150}ms` }}
+                  />
+                ))}
+              </span>
+              {progress ?? "Thinking…"}
+            </p>
           ) : (
             paragraphs.map((paragraph, index) => (
               <p
@@ -79,6 +93,9 @@ export function MessageBubble({
             <span className="font-mono text-[10px] text-ink-muted">
               C {message.meta.confidence.toFixed(2)} · θ {message.meta.firedThreshold.toFixed(2)}
             </span>
+            {message.meta.groundedness ? (
+              <span className="text-[11px] text-navy/70">{message.meta.groundedness}</span>
+            ) : null}
             <span className="font-mono text-[10px] text-ink-muted/70">
               {message.meta.tier} ·{" "}
               {message.meta.latencyMs >= 1000

@@ -45,7 +45,7 @@ export function Benchmarks() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[28rem] border-collapse text-left">
                 <caption className="sr-only">
-                  Comparison of an always-retrieve baseline against CGSO-RAG 2.0. Values are
+                  Comparison of an always-retrieve baseline against Pluto 2.0. Values are
                   pending the 2.0 evaluation run.
                 </caption>
                 <thead>
@@ -57,7 +57,7 @@ export function Benchmarks() {
                       Baseline RAG
                     </th>
                     <th scope="col" className="px-5 py-2.5 text-right font-medium">
-                      <span className="hidden sm:inline">CGSO-RAG </span>2.0
+                      <span className="hidden sm:inline">Pluto </span>2.0
                     </th>
                   </tr>
                 </thead>

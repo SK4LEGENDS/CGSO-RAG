@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { LogOut, MessageSquarePlus, Search, Settings, Trash2, X } from "lucide-react";
+import { FileText, LogOut, MessageSquarePlus, Search, Settings, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { ChatSession } from "@/lib/chat/types";
 import type { AuthUser } from "@/lib/types";
@@ -220,6 +220,13 @@ export function SessionSidebar({
             <p className="truncate text-[12px] font-medium text-navy">{user?.name ?? "Guest"}</p>
             <p className="truncate text-[10px] text-ink-muted">{user?.email}</p>
           </div>
+          <Link
+            href="/documents"
+            aria-label="Documents"
+            className="flex size-8 items-center justify-center rounded-full text-navy/60 transition-colors hover:bg-navy/[0.06] hover:text-navy"
+          >
+            <FileText aria-hidden="true" className="size-4" />
+          </Link>
           <Link
             href="/settings"
             aria-label="Settings"

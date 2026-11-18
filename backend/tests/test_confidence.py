@@ -54,7 +54,7 @@ def test_weights_are_normalised_sum_to_one() -> None:
 
 def test_lazy_estimation_skips_self_consistency() -> None:
     embedder = HashingEmbedder(128)
-    logprobs = [-0.7, -0.6, -0.45, -0.3, -0.2]
+    logprobs = [-0.05, -0.04, -0.06, -0.05, -0.03]  # the model was sure of every token
     result = estimate(
         logprobs=logprobs,
         answers=["only one sample"],

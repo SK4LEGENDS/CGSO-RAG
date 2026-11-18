@@ -30,6 +30,7 @@ import {
 import { SessionSidebar } from "@/components/chat/session-sidebar";
 import { MessageBubble } from "@/components/chat/message-bubble";
 import { Composer } from "@/components/chat/composer";
+import { DocumentScope } from "@/components/chat/document-scope";
 import { ConfidencePanel } from "@/components/confidence/confidence-panel";
 import { SourceDrawer } from "@/components/confidence/sources";
 
@@ -40,8 +41,31 @@ function newId(): string {
 
 const clamp = (value: number) => Math.round(Math.min(0.98, Math.max(0.02, value)) * 100) / 100;
 
+/** Plain-language progress for each pipeline stage, shown while an answer is being written. */
+const STAGE_LABELS: Record<GateStage, string> = {
+  classify: "Reading your question",
+  draft: "Drafting an answer from your documents",
+  score: "Checking how confident the draft is",
+  gate: "Deciding whether to trust it",
+};
+
+/** The document scope of the active chat, or the draft scope for a chat not yet started. */
+function scopeOf(activeId: string | null, sessions: ChatSession[], draft: string[]): string[] {
+  const session = sessions.find((item) => item.id === activeId);
+  return session ? (session.sources ?? []) : draft;
+}
+
 export function ChatWorkspace() {
   const { user, signOut } = useAuth();
+  // The greeting depends on the clock and the signed-in name, so it is set after mount
+  // to keep the server and client markup identical.
+  const [greeting, setGreeting] = useState("Welcome to Pluto");
+  useEffect(() => {
+    const hour = new Date().getHours();
+    const part = hour < 5 ? "Good evening" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+    const first = user?.name?.trim().split(/\s+/)[0];
+    setGreeting(first ? `${part}, ${first}` : `${part}`);
+  }, [user]);
   const engine = useMemo(() => getChatEngine(), []);
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -59,6 +83,8 @@ export function ChatWorkspace() {
   const [panelOpen, setPanelOpen] = useState(true);
   const [panelSheet, setPanelSheet] = useState(false);
   const [drawerSource, setDrawerSource] = useState<SourceRef | null>(null);
+  // Scope for a chat that has no session yet; it is saved on the session at the first message.
+  const [draftScope, setDraftScope] = useState<string[]>([]);
 
   const abortRef = useRef<AbortController | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
@@ -141,6 +167,7 @@ export function ChatWorkspace() {
 
       let targetId = activeId;
       let created: ChatSession | null = null;
+      const scopeAtSend = scopeOf(activeId, sessions, draftScope);
 
       if (!targetId) {
         targetId = newId();
@@ -150,6 +177,7 @@ export function ChatWorkspace() {
           createdAt: now,
           updatedAt: now,
           messages: [userMessage, assistantMessage],
+          sources: scopeAtSend,
         };
       }
 
@@ -195,6 +223,7 @@ export function ChatWorkspace() {
         const result = await engine.stream({
           query: text,
           thresholds,
+          sources: scopeAtSend,
           signal: controller.signal,
           onStage: (nextStage, partial) => {
             setStage(nextStage);
@@ -203,6 +232,8 @@ export function ChatWorkspace() {
           onDelta: (delta) => {
             updateAssistant((message) => ({ ...message, content: message.content + delta }));
           },
+          onReset: () => updateAssistant((message) => ({ ...message, content: "" })),
+          onFinal: (text) => updateAssistant((message) => ({ ...message, content: text })),
         });
 
         updateAssistant((message) => ({ ...message, status: "complete", meta: result }));
@@ -215,14 +246,22 @@ export function ChatWorkspace() {
         );
       } catch (error) {
         const aborted = error instanceof DOMException && error.name === "AbortError";
-        updateAssistant((message) => ({ ...message, status: aborted ? "stopped" : "error" }));
+        const detail = error instanceof Error ? error.message : "unknown error";
+        updateAssistant((message) => ({
+          ...message,
+          status: aborted ? "stopped" : "error",
+          // Keep any partial text; otherwise say what went wrong instead of leaving the bubble empty.
+          content: aborted || message.content
+            ? message.content
+            : `I could not finish this answer (${detail}). Try again, or ask a shorter question.`,
+        }));
       } finally {
         setStreamingId(null);
         setStage(null);
         abortRef.current = null;
       }
     },
-    [activeId, engine, streaming, thresholds, user],
+    [activeId, draftScope, engine, sessions, streaming, thresholds, user],
   );
 
   const stop = useCallback(() => {
@@ -424,27 +463,31 @@ export function ChatWorkspace() {
 
         <div ref={threadRef} className="flex-1 overflow-y-auto">
           {messages.length === 0 ? (
-            <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center px-5 py-16 text-center">
-              <span className="flex size-12 items-center justify-center rounded-2xl bg-navy text-cream">
-                <Sparkles aria-hidden="true" className="size-5" />
+            <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center px-5 py-10 text-center">
+              <span className="animate-pop-in flex size-12 items-center justify-center rounded-2xl bg-navy text-cream shadow-[var(--shadow-lift)]">
+                <Sparkles aria-hidden="true" className="size-5 text-coral" />
               </span>
-              <h1 className="mt-5 font-display text-3xl font-semibold tracking-tight text-navy">
-                What should the pipeline answer?
+              <h1 className="animate-fade-up mt-6 font-display text-4xl font-semibold tracking-tight text-navy sm:text-[2.6rem]">
+                {greeting}
               </h1>
-              <p className="mt-2 max-w-md text-sm leading-relaxed text-navy/60">
-                Ask a question and the confidence score, the three signals and the gate decision
-                appear on the right as the answer streams in.
+              <p className="animate-fade-up mt-3 max-w-md text-[15px] leading-relaxed text-navy/60" style={{ animationDelay: "80ms" }}>
+                Ask anything, or add a document and ask about it. Every answer shows how confident the
+                pipeline is and which passages it used.
               </p>
 
-              <div className="mt-8 grid w-full gap-2 sm:grid-cols-2">
-                {SUGGESTED_PROMPTS.map((prompt) => (
+              <div className="mt-9 grid w-full gap-2.5 sm:grid-cols-2">
+                {SUGGESTED_PROMPTS.map((prompt, index) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => void send(prompt)}
-                    className="rounded-xl border border-bone/80 bg-surface px-4 py-3 text-left text-[12px] leading-snug text-navy/75 transition-colors hover:border-coral/50 hover:text-navy"
+                    className="animate-fade-up group rounded-2xl border border-bone/80 bg-surface px-4 py-3.5 text-left text-[13px] leading-snug text-navy/75 shadow-[0_1px_0_rgba(20,33,61,0.03)] transition-all duration-200 hover:-translate-y-0.5 hover:border-coral/50 hover:text-navy hover:shadow-[var(--shadow-lift)]"
+                    style={{ animationDelay: `${160 + index * 70}ms` }}
                   >
-                    {prompt}
+                    <span className="flex items-center justify-between gap-3">
+                      {prompt}
+                      <span aria-hidden="true" className="text-coral opacity-0 transition-opacity group-hover:opacity-100">→</span>
+                    </span>
                   </button>
                 ))}
               </div>
@@ -455,6 +498,7 @@ export function ChatWorkspace() {
                 <MessageBubble
                   key={message.id}
                   message={message}
+                  progress={message.id === streamingId ? STAGE_LABELS[stage ?? "classify"] : undefined}
                   canRegenerate={
                     !streaming && message.id === lastAssistantId && message.status === "complete"
                   }
@@ -466,6 +510,24 @@ export function ChatWorkspace() {
             </div>
           )}
         </div>
+
+        {engine.id === "remote" ? (
+          <DocumentScope
+            selected={scopeOf(activeId, sessions, draftScope)}
+            disabled={streaming}
+            onChange={(next) => {
+              if (activeId && sessions.some((session) => session.id === activeId)) {
+                setSessions((previous) =>
+                  previous.map((session) =>
+                    session.id === activeId ? { ...session, sources: next } : session,
+                  ),
+                );
+              } else {
+                setDraftScope(next);
+              }
+            }}
+          />
+        ) : null}
 
         <Composer
           value={query}

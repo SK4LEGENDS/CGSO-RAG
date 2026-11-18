@@ -15,7 +15,9 @@ class Document(BaseModel):
     id: str
     title: str
     doc: str
-    text: str
+    text: str  # wrapped text: indexed for search
+    raw: str = ""  # the passage itself, without the (before:/after:) wrapper; quoted to the reader
+    core: str = ""  # the one sentence this chunk stands for; used to detect overlapping passages
 
 
 class Source(BaseModel):
@@ -27,9 +29,10 @@ class Source(BaseModel):
 
 
 class Signals(BaseModel):
-    ets: float = Field(ge=0.0, le=1.0)
-    scs: float = Field(ge=0.0, le=1.0)
-    rsg: float = Field(ge=0.0, le=1.0)
+    ets: float = Field(ge=0.0, le=1.0)  # token confidence: geometric mean token probability
+    scs: float = Field(ge=0.0, le=1.0)  # self-consistency (0.5 placeholder when not measured)
+    rsg: float = Field(ge=0.0, le=1.0)  # retrieval gap
+    grounding: float = Field(default=0.0, ge=0.0, le=1.0)  # share of content words found in passages
 
 
 class TraceStep(BaseModel):
@@ -62,6 +65,9 @@ class ClaimCheck(BaseModel):
     supported: bool
     evidence_id: str | None = None
     score: float = 0.0
+    # False when the checker could not answer (router down, no reply). Such a claim is
+    # unknown, not unsupported, so the answer is not rewritten because of it.
+    checked: bool = True
 
 
 class GateProposal(BaseModel):
@@ -95,6 +101,10 @@ class PipelineResult(BaseModel):
     abstained: bool = False
     used_retrieval: bool = True
     scs_skipped: bool = False
+    scs_measured: bool = True  # False when only one draft existed; C then uses other signals
+    groundedness: str = ""  # plain-language statement about the answer and the document
+    truncated: bool = False  # the draft hit the length limit and was trimmed to a full sentence
+    unverified: bool = False  # verification rejected every claim; the draft is shown as written
     gate_source: Literal["model", "rules"] = "rules"
 
     def summary(self) -> dict[str, object]:

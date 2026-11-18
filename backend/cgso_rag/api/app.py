@@ -7,6 +7,7 @@ every request to the pipeline package.
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -17,6 +18,19 @@ from cgso_rag.bootstrap import build_components
 from cgso_rag.config import AppConfig, load_config
 
 logger = logging.getLogger(__name__)
+
+
+def _warm_up(app: FastAPI) -> None:
+    """Load local models in the background so the first query is not the one that waits."""
+    try:
+        for component in (app.state.llm, app.state.router):
+            if hasattr(component, "warm_up"):
+                component.warm_up()
+        app.state.warm_status = "ready"
+        logger.info("models loaded")
+    except Exception as error:  # noqa: BLE001 - reported in /health, the API keeps serving
+        app.state.warm_status = f"failed: {error}"
+        logger.exception("model warm-up failed")
 
 
 def create_app(config: AppConfig | None = None) -> FastAPI:
@@ -38,6 +52,11 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         app.state.llm = components.llm
         app.state.router = components.router
         app.state.pipeline = components.pipeline
+        app.state.embedder = components.retriever.embedder
+        app.state.warm_status = "idle"
+        if hasattr(components.llm, "warm_up") or hasattr(components.router, "warm_up"):
+            app.state.warm_status = "loading"
+            threading.Thread(target=_warm_up, args=(app,), daemon=True).start()
 
         logger.info(
             "ready — %d documents, embedder=%s, llm=%s, router=%s",
@@ -49,7 +68,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         yield
 
     app = FastAPI(
-        title="CGSO-RAG API",
+        title="Pluto API",
         version="2.0.0",
         description=(
             "Confidence-gated retrieval-augmented generation. The pipeline scores its own "
@@ -61,6 +80,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved.server.cors_origins,
+        # Local web apps on any port (3000 for `start.bat`, others for previews and builds).
+        allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -70,10 +91,19 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     @app.get("/", include_in_schema=False)
     async def index() -> dict:
         return {
-            "name": "cgso-rag",
+            "name": "pluto",
             "version": "2.0.0",
             "docs": "/docs",
-            "endpoints": ["/query", "/query/stream", "/feedback", "/thresholds", "/health"],
+            "endpoints": [
+                "/ingest",
+                "/sources",
+                "/query",
+                "/query/stream",
+                "/feedback",
+                "/thresholds",
+                "/security/log",
+                "/health",
+            ],
         }
 
     return app

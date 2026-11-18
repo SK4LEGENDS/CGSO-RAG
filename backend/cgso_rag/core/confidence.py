@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from cgso_rag.core.embeddings import HashingEmbedder
+from cgso_rag.core.embeddings import HashingEmbedder, tokenize
 from cgso_rag.core.types import Signals
 
 
@@ -89,6 +89,7 @@ class ConfidenceEstimate:
     confidence: float
     scs_skipped: bool
     notes: list[str] = field(default_factory=list)
+    scs_measured: bool = True
 
 
 def estimate(
@@ -101,25 +102,113 @@ def estimate(
     lazy_ets_threshold: float,
     lazy_rsg_threshold: float,
     scs_prior: float,
+    answer: str = "",
+    passages: list[str] | None = None,
+    single_draft_weights: dict[str, float] | None = None,
 ) -> ConfidenceEstimate:
-    ets = entropy_trend_score(logprobs)
+    ets = token_confidence(logprobs)
     rsg = retrieval_gap_score(dense_scores)
+    grounding = grounding_score(answer or (answers[0] if answers else ""), passages or [])
 
     notes: list[str] = []
+    measured = True
     if ets >= lazy_ets_threshold and rsg >= lazy_rsg_threshold:
         scs = scs_prior
         skipped = True
         notes.append(
-            f"self-consistency skipped (ETS {ets:.2f} and RSG {rsg:.2f} both clear the lazy gate)"
+            f"self-consistency skipped (token confidence {ets:.2f} and RSG {rsg:.2f} both clear the lazy gate)"
         )
+    elif len([item for item in answers if item.strip()]) < 2:
+        # One draft cannot agree with itself, so self-consistency is not measured at all.
+        scs = 0.5
+        skipped = False
+        measured = False
+        notes.append("self-consistency not measured (single draft); C uses token confidence, grounding and RSG")
     else:
         scs = self_consistency_score(embedder, answers)
         skipped = False
 
-    signals = Signals(ets=round(ets, 4), scs=round(scs, 4), rsg=round(rsg, 4))
+    signals = Signals(
+        ets=round(ets, 4),
+        scs=round(scs, 4),
+        rsg=round(rsg, 4),
+        grounding=grounding,
+    )
+    if measured:
+        confidence = combine(signals, weights)
+    else:
+        confidence = single_draft_confidence(
+            signals,
+            single_draft_weights or {"ets": 0.40, "grounding": 0.35, "rsg": 0.25},
+        )
     return ConfidenceEstimate(
         signals=signals,
-        confidence=combine(signals, weights),
+        confidence=confidence,
         scs_skipped=skipped,
         notes=notes,
+        scs_measured=measured,
     )
+
+
+# ---------------------------------------------------------------- label-free signals
+
+GROUNDING_STOPWORDS = {
+    "about", "above", "after", "again", "against", "also", "because", "been", "before", "being",
+    "between", "could", "does", "doing", "during", "each", "from", "have", "into", "more", "most",
+    "other", "over", "should", "some", "such", "than", "that", "their", "them", "then", "there",
+    "these", "they", "this", "those", "through", "under", "very", "were", "what", "when", "where",
+    "which", "while", "with", "would", "your", "will", "used", "uses", "using", "document",
+}
+
+
+def token_confidence(logprobs: list[float]) -> float:
+    """Geometric mean of the token probabilities the model actually chose, in 0..1.
+
+    No fitted constants: a greedy answer the model was sure of scores near 1, and one it
+    guessed at scores low. Replaces the entropy-trend curve, which swung between 0 and 1 on
+    similar answers.
+    """
+    if not logprobs:
+        return 0.5
+    return float(min(1.0, max(0.0, math.exp(sum(logprobs) / len(logprobs)))))
+
+
+def grounding_score(answer: str, passages: list[str]) -> float:
+    """Share of the answer's content words that also appear in the retrieved passages.
+
+    An answer that repeats the document scores near 1; one that brings in terms the document
+    never uses scores low. Stopwords and very short words are ignored. With no content words
+    there is nothing to check, so the score is neutral.
+    """
+    content = [
+        token
+        for token in tokenize(answer)
+        if len(token) >= 4 and token not in GROUNDING_STOPWORDS
+    ]
+    if not content:
+        return 0.5
+    available: set[str] = set()
+    for passage in passages:
+        available.update(tokenize(passage))
+    covered = sum(1 for token in content if token in available)
+    return round(covered / len(content), 4)
+
+
+def groundedness_label(grounding: float) -> str:
+    """The plain-language statement shown to the reader instead of a bare number."""
+    if grounding >= 0.6:
+        return "grounded in the document"
+    if grounding >= 0.3:
+        return "partly grounded"
+    return "not found in the document"
+
+
+def single_draft_confidence(signals: Signals, weights: dict[str, float]) -> float:
+    """C for one draft: token confidence, grounding and retrieval gap, weights renormalised."""
+    total = weights["ets"] + weights["grounding"] + weights["rsg"]
+    value = (
+        weights["ets"] * signals.ets
+        + weights["grounding"] * signals.grounding
+        + weights["rsg"] * signals.rsg
+    ) / total
+    return round(min(1.0, max(0.0, value)), 4)

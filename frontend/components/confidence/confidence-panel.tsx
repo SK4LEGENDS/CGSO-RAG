@@ -1,13 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import type {
-  AssistantMeta,
-  GateStage,
-  SourceRef,
-  Thresholds,
-  TraceStep,
-} from "@/lib/chat/types";
+import type { AssistantMeta, GateStage, SourceRef, Thresholds, TraceStep } from "@/lib/chat/types";
 import { DECISION_META } from "@/lib/chat/types";
 import { ConfidenceGauge } from "@/components/confidence/gauge";
 import { GateBadge } from "@/components/confidence/gate-badge";
@@ -105,10 +99,12 @@ export function ConfidencePanel({
                   Signals
                 </h3>
                 <div className="mt-3">
-                  <SignalRows signals={signals} />
+                  <SignalRows signals={signals} scsMeasured={meta?.scsMeasured !== false} />
                 </div>
                 <p className="mt-3 font-mono text-[10px] text-ink-muted">
-                  C = 0.40·ETS + 0.35·SCS + 0.25·RSG
+                  {meta?.scsMeasured === false
+                    ? "C = 0.40·TC + 0.35·GRD + 0.25·RSG"
+                    : "C = 0.40·TC + 0.35·SCS + 0.25·RSG"}
                 </p>
               </div>
             ) : null}

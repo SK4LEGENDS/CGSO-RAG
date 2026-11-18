@@ -26,9 +26,9 @@ class Components:
 
 
 def build_components(config: AppConfig) -> Components:
-    retriever = load_or_build_index(config)
     store = Store(config.storage)
     store.init()
+    retriever = load_or_build_index(config, store)
     tso = ThresholdOptimizer(store, config.thresholds)
     llm = build_llm(config.generation)
     router = build_router(config.router)

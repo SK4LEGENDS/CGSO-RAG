@@ -1,9 +1,13 @@
 export type GateDecision = "accept" | "re-retrieve" | "verify" | "regenerate";
 
 export interface ConfidenceSignals {
+  /** Token confidence: how sure the model was of the words it chose. */
   ets: number;
+  /** Self-consistency. Meaningless when scsMeasured is false. */
   scs: number;
   rsg: number;
+  /** Share of the answer's content words found in the retrieved passages. */
+  grounding?: number;
 }
 
 export interface Thresholds {
@@ -30,6 +34,10 @@ export interface TraceStep {
 export interface AssistantMeta {
   confidence: number;
   signals: ConfidenceSignals;
+  /** False when only one draft existed, so self-consistency was not measured. */
+  scsMeasured?: boolean;
+  /** Plain-language statement: "grounded in the document", "partly grounded", or "not found". */
+  groundedness?: string;
   decision: GateDecision;
   thresholds: Thresholds;
   firedThreshold: number;
@@ -60,6 +68,8 @@ export interface ChatSession {
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
+  /** Library documents this chat searches. Empty or missing means all documents. */
+  sources?: string[];
 }
 
 export type GateStage = "classify" | "draft" | "score" | "gate";

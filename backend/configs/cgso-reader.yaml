@@ -1,0 +1,92 @@
+# CGSO-Reader profile: the project's own fine-tuned Reader (GGUF) on llama.cpp.
+#   CGSO_CONFIG=configs/cgso-reader.yaml python -m uvicorn cgso_rag.api.app:app --port 8000
+# The API starts tools/llama.cpp/vulkan/llama-server.exe itself (Radeon iGPU via Vulkan,
+# ~0.3 s per answer; set llamacpp_gpu_layers: 0 or the cpu/ build for CPU only, ~1 s).
+# Drafts are cheap, so this profile keeps self-consistency (3 samples) and one regeneration.
+# RSI-Jev still makes the gate decision.
+qcc:
+  rare_entity_force_retrieval: true
+  rare_entity_min_token_length: 4
+  llm_classifier: false
+retrieval:
+  top_k: 5
+  rrf_k: 60
+  embedding_dim: 384
+  corpus_path: data/corpus/corpus.jsonl
+  hybrid_alpha: 0.2
+thresholds:
+  simple:
+    high: 0.7
+    mid: 0.42
+    low: 0.22
+  factoid:
+    high: 0.8
+    mid: 0.55
+    low: 0.35
+  multi-hop:
+    high: 0.86
+    mid: 0.62
+    low: 0.4
+  open-ended:
+    high: 0.78
+    mid: 0.52
+    low: 0.32
+confidence:
+  weights:
+    ets: 0.4
+    scs: 0.35
+    rsg: 0.25
+  lazy_ets_threshold: 0.86
+  lazy_rsg_threshold: 0.84
+  scs_samples: 3
+  scs_prior: 0.78
+budgets:
+  max_retrievals: 2
+  max_regenerations: 1
+  max_llm_calls: 6
+  deadline_ms: 30000
+generation:
+  provider: llamacpp
+  model: cgso-reader-2b
+  temperature: 0.0
+  max_tokens: 64
+  mistral_sample_temperature: 0.7
+  llamacpp_base_url: http://127.0.0.1:8089
+  llamacpp_model_path: models/cgso-reader/cgso-reader-2b-Q4_K_M.gguf
+  llamacpp_server_path: tools/llama.cpp/vulkan/llama-server.exe
+  llamacpp_gpu_layers: 99
+  llamacpp_context: 4096
+  llamacpp_max_passages: 3
+  stream: true
+router:
+  provider: inprocess
+  base_url: http://127.0.0.1:8000
+  model: jev-latest
+  checkpoint: v7.0-vl-4b
+  effort: auto
+  device: cpu
+  timeout_s: 2.0
+  health_timeout_s: 1.0
+  claim_threshold: 0.5
+  cache_dir: data/router_cache
+  api_key_env: RSIJEV_API_KEY
+  local_path: models/rsi-jev
+  dtype: fp32
+ncm:
+  checkpoint_dir: data/ncm/artifacts/xsum
+  config_path: vendor/ncm/config/eval/xsum.yaml
+  prefix_len: 512
+sanitize:
+  tiny_font_pt: 6.0
+  semantic_min_similarity: 0.02
+  min_outlier_blocks: 5
+ingest:
+  upload_dir: data/uploads
+  image_dir: data/images
+  max_upload_mb: 50
+storage:
+  lancedb_path: data/lancedb
+server:
+  cors_origins:
+  - http://localhost:3000
+  - http://127.0.0.1:3000

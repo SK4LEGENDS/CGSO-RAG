@@ -7,14 +7,23 @@ __pycache__/
 .ruff_cache/
 
 # generated at runtime
-data/indexes/
 data/logs/
 data/results/
 data/router_cache/
 data/ncm/
+data/indexes/
 data/state.sqlite3
 data/state.sqlite3-*
+data/lancedb/
+
+# downloaded model weights (scripts/download_model.py)
+models/
+data/uploads/
+data/images/
+data/sft/
 
 .env
 
 *.log
+dist/
+tools/

@@ -20,6 +20,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import Protocol
@@ -212,7 +213,7 @@ class RSIJevHTTPRouter:
 
     async def verify_claim(self, claim: str, evidence: list[Source]) -> ClaimCheck:
         if self._blocked():
-            return ClaimCheck(claim=claim, supported=False, score=0.0)
+            return ClaimCheck(claim=claim, supported=False, score=0.0, checked=False)
 
         cache_key = self._key(
             "claim",
@@ -245,6 +246,7 @@ class RSIJevHTTPRouter:
             claim=claim,
             supported=probability >= self.config.claim_threshold,
             score=round(probability, 4),
+            checked=data is not None and "noul" in answer,
         )
         if data is not None:
             self.cache.set(cache_key, check.model_dump())
@@ -328,21 +330,43 @@ class RSIJevInProcessRouter:
         self.config = config
         self._decider = None
         self._load_error: str | None = None
+        self._failed_at = 0.0
         self._lock = asyncio.Lock()
+        self._load_lock = threading.Lock()
 
     @property
     def last_error(self) -> str | None:
         return self._load_error
 
-    def _load(self):
-        if self._decider is not None or self._load_error is not None:
-            return self._decider
-        try:
-            from rsijev import Decider  # type: ignore
+    def warm_up(self) -> None:
+        self._load()
 
-            self._decider = Decider(self.config.checkpoint)
+    def _load(self):
+        with self._load_lock:
+            return self._load_unlocked()
+
+    RETRY_AFTER_S = 30.0  # a failed load is retried, not remembered for the life of the process
+
+    def _load_unlocked(self):
+        if self._decider is not None:
+            return self._decider
+        if self._load_error is not None and time.monotonic() - self._failed_at < self.RETRY_AFTER_S:
+            return None
+        try:
+            from cgso_rag.core.hf_lock import HF_IMPORT_LOCK
+
+            with HF_IMPORT_LOCK:
+                from rsijev import Decider  # type: ignore
+
+            # Local weights from scripts/download_model.py when present; otherwise the
+            # package resolves the name (alias or Hugging Face repo id) itself.
+            local = Path(self.config.local_path)
+            model = str(local.resolve()) if local.is_dir() else self.config.checkpoint
+            self._decider = Decider(model, device=self.config.device, dtype=self.config.dtype)
+            self._load_error = None
         except Exception as error:  # noqa: BLE001 - optional dependency
             self._load_error = str(error)
+            self._failed_at = time.monotonic()
             logger.error("could not load the RSI-Jev checkpoint: %s", error)
         return self._decider
 
@@ -375,7 +399,29 @@ class RSIJevInProcessRouter:
             ],
         }
         answers = await self._call(state, _claim_questions(claim))
-        answer = (answers or {}).get(CLAIM_QUESTION) or {}
+        return self._to_check(claim, (answers or {}).get(CLAIM_QUESTION) or {})
+
+    async def verify_claims(self, claims: list[str], evidence: list[Source]) -> list[ClaimCheck]:
+        """Check every claim in one call: one typed question per claim over shared evidence."""
+        if not claims:
+            return []
+        state = {
+            "evidence": [
+                {"id": source.id, "title": source.title, "text": source.snippet}
+                for source in evidence
+            ],
+        }
+        questions = {
+            f"claim_{index}": _claim_questions(claim)[CLAIM_QUESTION]
+            for index, claim in enumerate(claims)
+        }
+        answers = await self._call(state, questions)
+        return [
+            self._to_check(claim, (answers or {}).get(f"claim_{index}") or {})
+            for index, claim in enumerate(claims)
+        ]
+
+    def _to_check(self, claim: str, answer: dict) -> ClaimCheck:
         try:
             probability = float(answer.get("noul", 0.0))
         except (TypeError, ValueError):
@@ -384,6 +430,7 @@ class RSIJevInProcessRouter:
             claim=claim,
             supported=probability >= self.config.claim_threshold,
             score=round(probability, 4),
+            checked="noul" in answer,
         )
 
     async def health(self) -> bool:

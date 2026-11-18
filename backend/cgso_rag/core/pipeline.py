@@ -21,7 +21,7 @@ from cgso_rag.config import AppConfig, Thresholds
 from cgso_rag.core import confidence as cce
 from cgso_rag.core import qcc
 from cgso_rag.core.gate import decide
-from cgso_rag.core.generation import LLM, GenerationRequest
+from cgso_rag.core.generation import LLM, GenerationRequest, is_refusal
 from cgso_rag.core.retrieval import HybridRetriever, RetrievalResult
 from cgso_rag.core.rsi_jev import RouterClient
 from cgso_rag.core.tso import ThresholdOptimizer
@@ -70,10 +70,82 @@ class Budget:
         return int((time.perf_counter() - self.started_at) * 1000)
 
 
+_BULLET = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+")
+_MARKUP = re.compile(r"[*_`#]+")
+_CITATION = re.compile(r"\s*\[\d+\]")
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+@dataclass
+class AnswerPiece:
+    """One sentence of an answer: how it was written, and the claim to check (if any)."""
+
+    line: int
+    raw: str
+    claim: str | None
+
+
+def split_answer(answer: str, limit: int = 6) -> list[AnswerPiece]:
+    """Split an answer into sentences, keeping the line each one came from.
+
+    A piece is a checkable claim when, with bullets, markdown and [n] markers removed, it is
+    a real statement: long enough and not a lead-in ending in a colon. At most `limit`
+    claims are checked; the rest of the answer is kept as written.
+    """
+    pieces: list[AnswerPiece] = []
+    checkable = 0
+    for line_number, line in enumerate(answer.splitlines()):
+        for sentence in _SENTENCE_END.split(line.strip()):
+            raw = sentence.strip()
+            if not raw:
+                continue
+            cleaned = _CITATION.sub("", _MARKUP.sub("", _BULLET.sub("", raw))).strip()
+            is_claim = len(cleaned) >= 15 and not cleaned.endswith(":") and checkable < limit
+            checkable += int(is_claim)
+            pieces.append(AnswerPiece(line=line_number, raw=raw, claim=cleaned if is_claim else None))
+    return pieces
+
+
 def split_claims(answer: str, limit: int = 6) -> list[str]:
-    raw = re.split(r"(?<=[.!?])\s+", answer.strip())
-    claims = [sentence.strip() for sentence in raw if len(sentence.strip()) >= 15]
-    return claims[:limit]
+    return [piece.claim for piece in split_answer(answer, limit) if piece.claim]
+
+
+BREAK_PARAGRAPH = chr(10) + chr(10)
+BREAK_LINE = chr(10)
+
+
+def join_pieces(pieces: list[AnswerPiece], rejected: set[int]) -> str:
+    """Rebuild the answer without the rejected pieces.
+
+    A blank line is kept only where the original had one; a line that was removed closes the
+    gap with a single line break, so the list shape survives.
+    """
+    lines: dict[int, list[str]] = {}
+    had_text: set[int] = set()
+    for index, piece in enumerate(pieces):
+        had_text.add(piece.line)
+        if index not in rejected:
+            lines.setdefault(piece.line, []).append(piece.raw)
+    text = ""
+    previous: int | None = None
+    for number in sorted(lines):
+        if previous is not None:
+            gap = range(previous + 1, number)
+            text += BREAK_PARAGRAPH if len(gap) > 0 and not any(line in had_text for line in gap) else BREAK_LINE
+        text += " ".join(lines[number])
+        previous = number
+    return text
+
+
+def trim_to_sentence(text: str) -> str:
+    """Cut a length-limited draft back to its last complete sentence when most of it survives."""
+    stripped = text.rstrip()
+    if stripped.endswith((".", "!", "?")):
+        return stripped
+    ends = [match.end() for match in re.finditer(r"[.!?](?=\s|$)", stripped)]
+    if ends and ends[-1] >= len(stripped) * 0.5:
+        return stripped[: ends[-1]]
+    return stripped
 
 
 class Pipeline:
@@ -93,6 +165,26 @@ class Pipeline:
         self.tso = tso
         self.embedder = retriever.embedder
 
+    async def _check_claims(self, claims: list[str], sources: list[Source]) -> list[ClaimCheck]:
+        """All claims in one router call when the router supports it, else one call each."""
+        if hasattr(self.router, "verify_claims"):
+            return await self.router.verify_claims(claims, sources)  # type: ignore[attr-defined]
+        return [await self.router.verify_claim(claim, sources) for claim in claims]
+
+    async def _draft(self, request: GenerationRequest, emit) -> Any:  # noqa: ANN001
+        """One draft. Streams tokens through `emit("token", ...)` when the model supports it."""
+        if self.config.generation.stream and hasattr(self.llm, "generate_stream"):
+            final = None
+            async for item in self.llm.generate_stream(request):  # type: ignore[attr-defined]
+                if isinstance(item, str):
+                    await emit("token", {"text": item})
+                else:
+                    final = item
+            if final is None:
+                raise RuntimeError("the model returned no draft")
+            return final
+        return await self.llm.generate(request)
+
     async def run(
         self,
         question: str,
@@ -101,6 +193,7 @@ class Pipeline:
         on_event: EventCallback | None = None,
         threshold_override: Thresholds | None = None,
         force_retrieval: bool = False,
+        scope: list[str] | None = None,
     ) -> PipelineResult:
         started = time.perf_counter()
         trace_id = trace_id or uuid.uuid4().hex
@@ -140,6 +233,17 @@ class Pipeline:
             self.retriever.vocabulary,
             force_on_rare_entity=self.config.qcc.rare_entity_force_retrieval,
         )
+        # Zero-shot Mistral label when enabled; the rule label stays as the fallback.
+        if self.config.qcc.llm_classifier and hasattr(self.llm, "classify"):
+            llm_label = await self.llm.classify(question)  # type: ignore[attr-defined]
+            if llm_label is not None:
+                budget.llm_calls += 1
+                classification = qcc.Classification(
+                    query_class=llm_label,  # type: ignore[arg-type]
+                    reason=f"{llm_label} (Mistral zero-shot; rules said {classification.query_class})",
+                    rare_entities=classification.rare_entities,
+                    force_retrieval=classification.force_retrieval,
+                )
         query_class: QueryClass = classification.query_class
         thresholds = threshold_override or self.tso.for_class(query_class)
         if threshold_override is not None:
@@ -172,6 +276,10 @@ class Pipeline:
         abstained = False
         used_retrieval = False
         scs_skipped = False
+        scs_measured = True
+        groundedness_text = ""
+        truncated = False
+        unverified = False
         iteration = 0
 
         while iteration < 6:
@@ -188,6 +296,7 @@ class Pipeline:
                     search_query,
                     top_k=self.config.retrieval.top_k + (budget.retrievals * 2),
                     forced=classification.force_retrieval,
+                    sources=scope,
                 )
                 budget.retrievals += 1
                 used_retrieval = True
@@ -217,26 +326,47 @@ class Pipeline:
                 break
 
             await emit("draft", {"iteration": iteration, "passages": len(sources)})
-            draft = await self.llm.generate(
+            draft = await self._draft(
                 GenerationRequest(
                     question=question,
                     passages=sources,
                     mode="draft",
                     max_tokens=self.config.generation.max_tokens,
                     temperature=self.config.generation.temperature,
-                )
+                ),
+                emit,
             )
             budget.llm_calls += 1
             budget.tokens += draft.tokens
             answer = draft.text
+            truncated = draft.tokens >= self.config.generation.max_tokens
+            if truncated:
+                answer = trim_to_sentence(answer)
+            in_context = min(len(sources), getattr(self.llm, "max_passages", None) or len(sources))
             step(
                 "draft",
                 "Draft generated",
-                f"{draft.tokens} tokens · {len(sources)} passages in context · entropy {draft.entropy_source}",
+                f"{draft.tokens} tokens · {in_context} passages in context · entropy {draft.entropy_source}",
             )
 
+            # The Reader declined: no passage holds the answer. There is no claim to sample,
+            # ground, gate or verify, so the refusal is returned as an abstention.
+            if is_refusal(answer):
+                abstained = True
+                final_action = "accept"
+                confidence_value = 0.0
+                signals = Signals(
+                    ets=round(cce.token_confidence(draft.token_logprobs), 4),
+                    scs=0.5,  # not measured
+                    rsg=round(cce.retrieval_gap_score(dense_scores), 4),
+                )
+                scs_skipped, scs_measured = True, False
+                notes.append("the Reader found no answer in the passages; confidence scoring and verification skipped")
+                step("gate", "Reader abstained", "no passage contains the answer · gate and verification skipped")
+                break
+
             # ------------------------------------------------------------ score
-            ets_probe = cce.entropy_trend_score(draft.token_logprobs)
+            ets_probe = cce.token_confidence(draft.token_logprobs)
             rsg_probe = cce.retrieval_gap_score(dense_scores)
             skip_scs = (
                 ets_probe >= self.config.confidence.lazy_ets_threshold
@@ -245,7 +375,8 @@ class Pipeline:
 
             answers = [draft.text]
             if not skip_scs:
-                samples = max(1, self.config.confidence.scs_samples - 1)
+                # scs_samples counts the draft; 1 means no extra samples (fast profile).
+                samples = max(0, self.config.confidence.scs_samples - 1)
                 for variant in range(1, samples + 1):
                     if not budget.can_call_llm() or budget.expired():
                         notes.append("self-consistency sampling cut short by the budget")
@@ -273,10 +404,34 @@ class Pipeline:
                 lazy_ets_threshold=self.config.confidence.lazy_ets_threshold,
                 lazy_rsg_threshold=self.config.confidence.lazy_rsg_threshold,
                 scs_prior=self.config.confidence.scs_prior,
+                answer=answer,
+                passages=[source.snippet for source in sources],
+                single_draft_weights=self.config.confidence.single_draft_weights,
             )
             signals = estimate.signals
             confidence_value = estimate.confidence
             scs_skipped = estimate.scs_skipped
+            scs_measured = estimate.scs_measured
+
+            # Weak grounding: ask RSI-Jev whether the whole answer is supported by the passages.
+            # A supported answer raises the grounding score; a refusal leaves it as measured.
+            if signals.grounding < self.config.confidence.grounding_check and sources:
+                check = await self.router.verify_claim(" ".join(answer.split())[:600], sources)
+                if check.checked:
+                    verdict = "supported" if check.supported else "not supported"
+                    notes.append(
+                        f"grounding {signals.grounding:.2f} is low; RSI-Jev finds the answer {verdict} "
+                        f"(score {check.score:.2f})"
+                    )
+                    if check.supported:
+                        signals = signals.model_copy(
+                            update={"grounding": round(max(signals.grounding, check.score), 4)}
+                        )
+                        if not scs_measured:
+                            confidence_value = cce.single_draft_confidence(
+                                signals, self.config.confidence.single_draft_weights
+                            )
+            groundedness_text = cce.groundedness_label(signals.grounding)
             notes.extend(estimate.notes)
 
             step(
@@ -338,35 +493,42 @@ class Pipeline:
                 break
 
             if proposal.action == "verify":
-                await emit("verify", {"claims": len(split_claims(answer))})
-                claims = []
-                for claim in split_claims(answer):
-                    check = await self.router.verify_claim(claim, sources)
-                    claims.append(check)
-                    if not check.supported:
-                        notes.append(f"unsupported claim: {claim[:80]}")
-                        break
+                pieces = split_answer(answer)
+                checkable = [(index, piece) for index, piece in enumerate(pieces) if piece.claim]
+                await emit("verify", {"claims": len(checkable)})
+                claims = await self._check_claims([piece.claim or "" for _, piece in checkable], sources)
+                logger.info(
+                    "verify: %d claims, support scores %s",
+                    len(claims),
+                    [round(check.score, 2) for check in claims],
+                )
 
-                unsupported = [check for check in claims if not check.supported]
-                if unsupported:
-                    supported = [check.claim for check in claims if check.supported]
-                    repaired = await self.llm.generate(
-                        GenerationRequest(
-                            question=question,
-                            passages=sources,
-                            mode="repair",
-                            supported_claims=supported,
-                            max_tokens=self.config.generation.max_tokens,
-                        )
-                    )
-                    budget.llm_calls += 1
-                    budget.tokens += repaired.tokens
-                    answer = repaired.text
-                    notes.append(f"answer repaired: {len(unsupported)} claim(s) removed or rewritten")
+                rejected = {
+                    index
+                    for (index, _), check in zip(checkable, claims, strict=True)
+                    if check.checked and not check.supported
+                }
+                unknown = [check for check in claims if not check.checked]
+                for check in claims:
+                    if check.checked and not check.supported:
+                        notes.append(f"unsupported claim: {check.claim[:80]}")
+                if unknown:
+                    notes.append(f"{len(unknown)} claim(s) could not be checked; kept as written")
+
+                if rejected and len(rejected) < len(checkable):
+                    # Remove what the sources do not support; never write new text in its place.
+                    answer = join_pieces(pieces, rejected)
+                    notes.append(f"answer repaired: {len(rejected)} unsupported claim(s) removed")
+                elif rejected:
+                    # Nothing was confirmed. A rewrite from zero supported claims can only invent
+                    # text, so the draft stays and is marked unverified.
+                    unverified = True
+                    notes.append("no claim could be confirmed against the sources; the draft is shown unverified")
                 step(
                     "verify",
                     "Claims verified",
-                    f"{len(claims)} claims · {len(unsupported)} unsupported",
+                    f"{len(claims)} claims · {len(rejected)} unsupported"
+                    + (f" · {len(unknown)} unchecked" if unknown else ""),
                 )
                 break
 
@@ -400,6 +562,8 @@ class Pipeline:
             answer = "The system could not produce an answer within its cost budget."
             confidence_value = 0.0
 
+        if truncated:
+            notes.append("the answer reached the length limit and was trimmed to a full sentence")
         sources_final = retrieval.sources if retrieval else []
         result = PipelineResult(
             trace_id=trace_id,
@@ -433,6 +597,10 @@ class Pipeline:
             abstained=abstained,
             used_retrieval=used_retrieval,
             scs_skipped=scs_skipped,
+            scs_measured=scs_measured,
+            groundedness=groundedness_text,
+            truncated=truncated,
+            unverified=unverified,
             gate_source=proposal.source if proposal else "rules",
         )
 

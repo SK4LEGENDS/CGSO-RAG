@@ -22,6 +22,8 @@ interface BackendResult {
   action: AssistantMeta["decision"];
   confidence: number;
   signals: AssistantMeta["signals"];
+  scsMeasured?: boolean;
+  groundedness?: string;
   thresholds: Thresholds;
   firedThreshold: number;
   queryClass: AssistantMeta["queryClass"];
@@ -67,6 +69,8 @@ function toMeta(result: BackendResult): AssistantMeta {
   return {
     confidence: result.confidence,
     signals: result.signals,
+    scsMeasured: result.scsMeasured ?? true,
+    groundedness: result.groundedness ?? "",
     decision: result.action,
     thresholds: result.thresholds,
     firedThreshold: result.firedThreshold,
@@ -100,15 +104,21 @@ async function typeOut(text: string, onDelta: (delta: string) => void, signal: A
 export async function streamRemoteAnswer({
   query,
   thresholds,
+  sources,
   signal,
   onStage,
   onDelta,
+  onReset,
+  onFinal,
 }: {
   query: string;
   thresholds: Thresholds;
+  sources?: string[];
   signal: AbortSignal;
   onStage: (stage: GateStage, partial: Partial<AssistantMeta>) => void;
   onDelta: (delta: string) => void;
+  onReset?: () => void;
+  onFinal?: (text: string) => void;
 }): Promise<AssistantMeta> {
   const params = new URLSearchParams({
     question: query,
@@ -116,6 +126,7 @@ export async function streamRemoteAnswer({
     theta_mid: thresholds.mid.toFixed(2),
     theta_low: thresholds.low.toFixed(2),
   });
+  for (const source of sources ?? []) params.append("sources", source);
 
   const response = await fetch(`${API_BASE}/query/stream?${params.toString()}`, {
     signal,
@@ -131,6 +142,7 @@ export async function streamRemoteAnswer({
   let buffer = "";
   let meta: AssistantMeta | null = null;
   let answer = "";
+  let streamedTokens = false;
 
   for (;;) {
     const { done, value } = await reader.read();
@@ -153,8 +165,16 @@ export async function streamRemoteAnswer({
         throw new Error(String(event.data.message ?? "Backend error"));
       }
       if (event.event === "stage") {
-        const stage = STAGE_MAP[String(event.data.stage)];
-        if (stage) onStage(stage, {});
+        const name = String(event.data.stage);
+        if (name === "token") {
+          // Tokens arrive while the draft is being written.
+          streamedTokens = true;
+          onDelta(String(event.data.text ?? ""));
+        } else {
+          if (name === "draft" && streamedTokens) onReset?.();
+          const stage = STAGE_MAP[name];
+          if (stage) onStage(stage, {});
+        }
       }
       if (event.event === "result") {
         const payload = event.data as unknown as BackendResult;
@@ -165,7 +185,12 @@ export async function streamRemoteAnswer({
   }
 
   if (!meta) throw new Error("The stream ended without a result.");
-  await typeOut(answer, onDelta, signal);
+  if (streamedTokens) {
+    // The streamed text is the draft; the final answer may differ after verification.
+    onFinal?.(answer);
+  } else {
+    await typeOut(answer, onDelta, signal);
+  }
   return meta;
 }
 

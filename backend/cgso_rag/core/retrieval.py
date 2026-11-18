@@ -1,18 +1,16 @@
 """Hybrid retrieval: Okapi BM25 + dense cosine, fused with reciprocal rank fusion.
 
-Both indexes are built once by `scripts/build_index.py` and loaded into RAM at
-startup. FAISS is not required for the corpus sizes this project evaluates; the
-dense search is a single matrix product. If the corpus grows, `DenseIndex` is the
-only class that needs a FAISS backend.
+The dense side runs against the LanceDB `documents` table (cosine, brute force), so
+the vectors are stored once, in the same database as the traces and thresholds. The
+BM25 side is rebuilt in RAM from the same table at startup. `DenseIndex` keeps an
+in-memory matrix for unit tests and small experiments.
 """
 
 from __future__ import annotations
 
-import json
 import math
 from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
 
@@ -62,13 +60,15 @@ class BM25Index:
         }
         self.vocabulary = set(self.idf)
 
-    def search(self, query: str, top_k: int = 10) -> list[Hit]:
+    def search(self, query: str, top_k: int = 10, allowed: set[str] | None = None) -> list[Hit]:
         terms = set(tokenize(query))
         if not terms:
             return []
 
         scored: list[Hit] = []
         for index, counts in enumerate(self.term_frequencies):
+            if allowed is not None and self.doc_ids[index] not in allowed:
+                continue
             score = 0.0
             length = self.lengths[index]
             for term in terms:
@@ -98,15 +98,15 @@ class DenseIndex:
         self.ids = ids
         self.matrix = matrix.astype(np.float32, copy=False)
 
-    def search(self, vector: np.ndarray, top_k: int = 10) -> list[Hit]:
+    def search(self, vector: np.ndarray, top_k: int = 10, allowed: set[str] | None = None) -> list[Hit]:
         if self.matrix.size == 0:
             return []
         scores = self.matrix @ vector.astype(np.float32)
-        order = np.argsort(-scores)[:top_k]
-        return [Hit(self.ids[int(index)], float(scores[int(index)])) for index in order]
-
-    def score_all(self, vector: np.ndarray) -> np.ndarray:
-        return self.matrix @ vector.astype(np.float32)
+        if allowed is not None:
+            mask = np.array([doc_id in allowed for doc_id in self.ids], dtype=bool)
+            scores = np.where(mask, scores, -np.inf)
+        order = [int(i) for i in np.argsort(-scores)[:top_k] if np.isfinite(scores[int(i)])]
+        return [Hit(self.ids[index], float(scores[index])) for index in order]
 
 
 def reciprocal_rank_fusion(
@@ -129,18 +129,52 @@ def reciprocal_rank_fusion(
     )
 
 
-def _snippet(text: str, query: str, limit: int = 260) -> str:
-    sentences = [sentence.strip() for sentence in text.replace("\n", " ").split(". ") if sentence.strip()]
-    if not sentences:
-        return text[:limit]
+def _snippet(text: str, query: str, limit: int = 700) -> str:
+    """The passage the reader sees: the whole chunk, or its densest window when it is long.
 
+    A single sentence gives the model too little to answer from, so the chunk is kept whole
+    up to `limit` characters, starting at the sentence with the most query terms.
+    """
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat
+    sentences = [sentence.strip() for sentence in flat.split(". ") if sentence.strip()]
     terms = set(tokenize(query))
-    best = max(
-        sentences,
-        key=lambda sentence: len(terms & set(tokenize(sentence))),
-    )
-    snippet = best if best.endswith(".") else f"{best}."
-    return snippet if len(snippet) <= limit else f"{snippet[: limit - 1].rstrip()}…"
+    start = 0
+    best_score = -1
+    for index, sentence in enumerate(sentences):
+        score = len(terms & set(tokenize(sentence)))
+        if score > best_score:
+            best_score, start = score, index
+    window = ". ".join(sentences[start:])
+    return window if len(window) <= limit else f"{window[: limit - 1].rstrip()}…"
+
+
+def passages_overlap(left: Document, right: Document) -> bool:
+    """True when two chunks would show the reader the same sentence."""
+    a, b = left.raw or left.text, right.raw or right.text
+    if a in b or b in a:
+        return True
+    return bool(left.core and right.core and (left.core in b or right.core in a))
+
+
+class LanceDenseIndex:
+    """Cosine search over the LanceDB `documents` table."""
+
+    def __init__(self, table, id_column: str = "chunk_id") -> None:  # noqa: ANN001 - lancedb.table.Table
+        self.table = table
+        self.id_column = id_column
+
+    def search(self, vector: np.ndarray, top_k: int = 10, allowed: set[str] | None = None) -> list[Hit]:
+        query = self.table.search(vector.astype(np.float32).tolist(), vector_column_name="vector").metric("cosine")
+        if allowed is not None:
+            if not allowed:
+                return []
+            ids = ", ".join("'" + value.replace("'", "''") + "'" for value in sorted(allowed))
+            query = query.where(f"{self.id_column} IN ({ids})", prefilter=True)
+        rows = query.limit(top_k).to_list()
+        # LanceDB reports cosine distance (1 - similarity); the pipeline wants similarity.
+        return [Hit(str(row[self.id_column]), 1.0 - float(row["_distance"])) for row in rows]
 
 
 class HybridRetriever:
@@ -154,34 +188,53 @@ class HybridRetriever:
         rrf_k: int = 60,
         k1: float = 1.5,
         b: float = 0.75,
+        alpha: float = 0.5,
+        dense: DenseIndex | LanceDenseIndex | None = None,
     ) -> None:
         self.documents = documents
         self.by_id = {document.id: document for document in documents}
         self.embedder = embedder
         self.rrf_k = rrf_k
+        self.alpha = alpha
         self.bm25 = BM25Index(documents, k1=k1, b=b)
-        self.dense = DenseIndex(
-            [document.id for document in documents],
-            embedder.embed_many([f"{document.title} {document.text}" for document in documents]),
-        )
+        if dense is None:
+            dense = DenseIndex(
+                [document.id for document in documents],
+                embedder.embed_many([f"{document.title} {document.text}" for document in documents]),
+            )
+        self.dense = dense
 
     @property
     def vocabulary(self) -> set[str]:
         return self.bm25.vocabulary
 
-    def search(self, query: str, top_k: int = 5, *, forced: bool = False) -> RetrievalResult:
+    def search(
+        self,
+        query: str,
+        top_k: int = 5,
+        *,
+        forced: bool = False,
+        sources: list[str] | None = None,
+    ) -> RetrievalResult:
+        """Hybrid search. `sources` limits it to chunks of those documents (None = all)."""
         if not self.documents:
             return RetrievalResult([], [], [], [], 0.0, forced)
+        allowed: set[str] | None = None
+        if sources is not None:
+            names = set(sources)
+            allowed = {document.id for document in self.documents if document.doc in names}
+            if not allowed:
+                return RetrievalResult([], [], [], [], 0.0, forced)
 
         depth = max(top_k * 3, 20)
-        dense_hits = self.dense.search(self.embedder.embed(query), top_k=depth)
-        bm25_hits = self.bm25.search(query, top_k=depth)
+        dense_hits = self.dense.search(self.embedder.embed(query), top_k=depth, allowed=allowed)
+        bm25_hits = self.bm25.search(query, top_k=depth, allowed=allowed)
 
-        # BM25 is weighted slightly higher: with a small corpus the lexical signal is
-        # sharper than a hashing embedder, and the paper reports the weight.
+        # alpha = 0.5 weighs the two rankings equally; 1.0 is dense only, 0.0 is BM25 only.
+        # Look further than top_k so overlapping windows can be skipped without losing coverage.
         fused = reciprocal_rank_fusion(
-            [dense_hits, bm25_hits], k=self.rrf_k, weights=[1.0, 1.5]
-        )[:top_k]
+            [dense_hits, bm25_hits], k=self.rrf_k, weights=[2 * self.alpha, 2 * (1 - self.alpha)]
+        )[: top_k * 4]
 
         dense_lookup = {hit.doc_id: hit.score for hit in dense_hits}
         bm25_lookup = {hit.doc_id: hit.score for hit in bm25_hits}
@@ -190,10 +243,17 @@ class HybridRetriever:
         documents: list[Document] = []
         sources: list[Source] = []
 
+        kept: list[Document] = []
         for hit in fused:
+            if len(documents) >= top_k:
+                break
             document = self.by_id.get(hit.doc_id)
             if document is None:
                 continue
+            # Neighbouring chunks share sentences; a passage already covered by an earlier one is skipped.
+            if any(passages_overlap(document, earlier) for earlier in kept):
+                continue
+            kept.append(document)
 
             dense_score = float(dense_lookup.get(hit.doc_id, 0.0))
             bm25_score = float(bm25_lookup.get(hit.doc_id, 0.0))
@@ -207,13 +267,21 @@ class HybridRetriever:
                     id=document.id,
                     title=document.title,
                     doc=document.doc,
-                    snippet=_snippet(document.text, query),
+                    snippet=_snippet(document.raw or document.text, query),
                     score=round(min(1.0, relevance), 3),
                 )
             )
 
         # RSG is a property of the dense ranking, not of the fused order.
-        top_dense = [hit.score for hit in dense_hits[:2]]
+        # The runner-up must be a different passage: a neighbouring chunk shares sentences with the
+        # top hit and scores almost the same, which would pin the gap at zero.
+        top_dense = [hit.score for hit in dense_hits[:1]]
+        top_document = self.by_id.get(dense_hits[0].doc_id) if dense_hits else None
+        for hit in dense_hits[1:]:
+            other = self.by_id.get(hit.doc_id)
+            if top_document is None or other is None or not passages_overlap(top_document, other):
+                top_dense.append(hit.score)
+                break
 
         return RetrievalResult(
             documents=documents,
@@ -234,52 +302,3 @@ class HybridRetriever:
         top, second = dense_scores[0], dense_scores[1]
         gap = max(0.0, top - second)
         return float(min(1.0, gap / max(0.18, abs(top))))
-
-    # ------------------------------------------------------------------ storage
-
-    def save(self, directory: Path) -> None:
-        directory.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(
-            directory / "dense.npz",
-            ids=np.array([document.id for document in self.documents]),
-            matrix=self.dense.matrix,
-        )
-        (directory / "corpus.json").write_text(
-            json.dumps([document.model_dump() for document in self.documents]),
-            encoding="utf-8",
-        )
-        (directory / "meta.json").write_text(
-            json.dumps(
-                {
-                    "embedder": self.embedder.name,
-                    "dim": self.embedder.dim,
-                    "documents": len(self.documents),
-                    "rrf_k": self.rrf_k,
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-
-    @classmethod
-    def load(cls, directory: Path, embedder: HashingEmbedder, *, rrf_k: int = 60) -> HybridRetriever:
-        corpus_path = directory / "corpus.json"
-        dense_path = directory / "dense.npz"
-        if not corpus_path.exists() or not dense_path.exists():
-            raise FileNotFoundError(
-                f"index missing in {directory} — run `python -m scripts.build_index` first"
-            )
-
-        documents = [Document.model_validate(item) for item in json.loads(corpus_path.read_text("utf-8"))]
-        payload = np.load(dense_path)
-        ids = [str(item) for item in payload["ids"]]
-        matrix = payload["matrix"]
-
-        retriever = cls.__new__(cls)
-        retriever.documents = documents
-        retriever.by_id = {document.id: document for document in documents}
-        retriever.embedder = embedder
-        retriever.rrf_k = rrf_k
-        retriever.bm25 = BM25Index(documents)
-        retriever.dense = DenseIndex(ids, matrix)
-        return retriever

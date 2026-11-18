@@ -39,7 +39,7 @@ def test_thresholds_stay_ordered_and_bounded(config) -> None:
     assert raised.high <= 0.95
 
 
-def test_updates_persist_to_sqlite(config) -> None:
+def test_updates_persist_to_lancedb(config) -> None:
     store = Store(config.storage)
     store.init()
     optimizer = ThresholdOptimizer(store, config.thresholds)

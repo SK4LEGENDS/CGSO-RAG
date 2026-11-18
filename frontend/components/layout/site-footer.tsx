@@ -49,7 +49,7 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
     links: [
       { label: "Privacy", href: "/legal/privacy" },
       { label: "Terms", href: "/legal/terms" },
-      { label: "Contact", href: "mailto:hello@cgso-rag.dev" },
+      { label: "Contact", href: "mailto:hello@pluto.dev" },
     ],
   },
 ];
@@ -132,7 +132,7 @@ export function SiteFooter() {
 
         <div className="mt-14 flex flex-col gap-5 border-t border-cream/12 pt-6 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-cream/50">
-            <span>© 2026 CGSO-RAG</span>
+            <span>© 2026 Pluto</span>
             <span aria-hidden="true" className="text-cream/25">
               /
             </span>
@@ -151,7 +151,7 @@ export function SiteFooter() {
               href="https://github.com"
               target="_blank"
               rel="noreferrer"
-              aria-label="CGSO-RAG on GitHub"
+              aria-label="Pluto on GitHub"
               className="flex size-9 items-center justify-center rounded-full border border-cream/15 text-cream/70 transition-colors hover:border-cream/30 hover:text-cream"
             >
               <GithubMark className="size-4" />
@@ -160,7 +160,7 @@ export function SiteFooter() {
               href="https://www.linkedin.com"
               target="_blank"
               rel="noreferrer"
-              aria-label="CGSO-RAG on LinkedIn"
+              aria-label="Pluto on LinkedIn"
               className="flex size-9 items-center justify-center rounded-full border border-cream/15 text-cream/70 transition-colors hover:border-cream/30 hover:text-cream"
             >
               <LinkedinMark className="size-4" />

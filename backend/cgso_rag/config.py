@@ -44,6 +44,9 @@ class Thresholds(BaseModel):
 class QccConfig(BaseModel):
     rare_entity_force_retrieval: bool = True
     rare_entity_min_token_length: int = 4
+    # Zero-shot Mistral labelling: one short generation per query. Only the Mistral
+    # provider implements it; other providers use the rule classifier.
+    llm_classifier: bool = False
 
 
 class RetrievalConfig(BaseModel):
@@ -52,12 +55,32 @@ class RetrievalConfig(BaseModel):
     top_k: int = Field(default=5, ge=1, le=50)
     rrf_k: int = 60
     embedding_dim: int = 384
-    index_dir: str = "data/indexes"
     corpus_path: str = "data/corpus/corpus.jsonl"
+    # Weight of dense vs BM25 in the fused ranking: 0.5 weighs them equally.
+    hybrid_alpha: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class SanitizeConfig(BaseModel):
+    """Layer 1 sanitizer thresholds (see cgso_rag/ingest/sanitize.py)."""
+
+    tiny_font_pt: float = 6.0
+    semantic_min_similarity: float = 0.02  # cosine to the document centroid
+    min_outlier_blocks: int = 5  # the outlier check needs at least this many blocks
+
+
+class IngestConfig(BaseModel):
+    upload_dir: str = "data/uploads"
+    image_dir: str = "data/images"
+    max_upload_mb: int = Field(default=50, ge=1, le=500)
 
 
 class ConfidenceConfig(BaseModel):
     weights: dict[str, float] = {"ets": 0.40, "scs": 0.35, "rsg": 0.25}
+    # Used when only one draft exists (self-consistency cannot be measured): token confidence,
+    # grounding in the passages, and retrieval gap.
+    single_draft_weights: dict[str, float] = {"ets": 0.40, "grounding": 0.35, "rsg": 0.25}
+    # Below this grounding score, RSI-Jev is asked whether the whole answer is supported.
+    grounding_check: float = 0.5
     lazy_ets_threshold: float = 0.86
     lazy_rsg_threshold: float = 0.84
     scs_samples: int = 3
@@ -78,17 +101,31 @@ class BudgetConfig(BaseModel):
     max_retrievals: int = Field(default=3, ge=1, le=10)
     max_regenerations: int = Field(default=2, ge=0, le=5)
     max_llm_calls: int = Field(default=10, ge=1, le=50)
-    deadline_ms: int = Field(default=15000, ge=1000, le=120000)
+    deadline_ms: int = Field(default=15000, ge=1000, le=600000)
 
 
 class GenerationConfig(BaseModel):
-    provider: Literal["mock", "ollama", "openai"] = "mock"
+    provider: Literal["mock", "mistral", "local", "llamacpp", "ollama", "openai"] = "mock"
     model: str = "qwen3:8b"
     temperature: float = 0.0
     max_tokens: int = 400
     ollama_base_url: str = "http://127.0.0.1:11434"
     openai_base_url: str = "https://openrouter.ai/api/v1"
     openai_api_key_env: str = "OPENROUTER_API_KEY"
+    # Local Mistral-7B (transformers, CPU). Weights are written by scripts/download_model.py.
+    mistral_path: str = "models/mistral"
+    mistral_dtype: Literal["float32", "bfloat16"] = "bfloat16"
+    mistral_sample_temperature: float = 0.7
+    local_path: str = "models/qwen2.5-1.5b-instruct"  # provider "local": any local chat model
+    # Provider "llamacpp": CGSO-Reader GGUF served by llama-server (training/README.md).
+    # With a server path set, the API starts llama-server itself if nothing answers at the URL.
+    llamacpp_base_url: str = "http://127.0.0.1:8089"
+    llamacpp_model_path: str = "models/cgso-reader/cgso-reader-2b-Q4_K_M.gguf"
+    llamacpp_server_path: str | None = None
+    llamacpp_gpu_layers: int = 99  # 0 = CPU only
+    llamacpp_context: int = 4096
+    llamacpp_max_passages: int | None = 3  # what the Reader was trained on
+    stream: bool = True  # send draft tokens to the client as they are generated
 
 
 class RouterConfig(BaseModel):
@@ -105,11 +142,22 @@ class RouterConfig(BaseModel):
     claim_threshold: float = 0.5
     cache_dir: str = "data/router_cache"
     api_key_env: str = "RSIJEV_API_KEY"
+    # Local weights (scripts/download_model.py) for the in-process transport.
+    local_path: str = "models/rsi-jev"
+    dtype: str = "fp32"  # CPU: fp32; the 0.8B model is small enough for 32 GB RAM
+
+
+class NCMConfig(BaseModel):
+    """NCM is the offline XSum arm only. It is never imported by the serving path."""
+
+    checkpoint_dir: str = "data/ncm/artifacts/xsum"
+    config_path: str = "vendor/ncm/config/eval/xsum.yaml"
+    prefix_len: int = 512
 
 
 class StorageConfig(BaseModel):
-    sqlite_path: str = "data/state.sqlite3"
-    trace_dir: str = "data/logs"
+    # One LanceDB database: documents (vectors), requests (traces), feedback, thresholds.
+    lancedb_path: str = "data/lancedb"
 
 
 class ServerConfig(BaseModel):
@@ -131,6 +179,9 @@ class AppConfig(BaseModel):
     budgets: BudgetConfig = BudgetConfig()
     generation: GenerationConfig = GenerationConfig()
     router: RouterConfig = RouterConfig()
+    ncm: NCMConfig = NCMConfig()
+    sanitize: SanitizeConfig = SanitizeConfig()
+    ingest: IngestConfig = IngestConfig()
     storage: StorageConfig = StorageConfig()
     server: ServerConfig = ServerConfig()
 
@@ -150,10 +201,8 @@ def _apply_env(config: AppConfig) -> AppConfig:
         config.router.model = model
     if checkpoint := os.getenv("CGSO_ROUTER_CHECKPOINT"):
         config.router.checkpoint = checkpoint
-    if sqlite_path := os.getenv("CGSO_SQLITE_PATH"):
-        config.storage.sqlite_path = sqlite_path
-    if trace_dir := os.getenv("CGSO_TRACE_DIR"):
-        config.storage.trace_dir = trace_dir
+    if lancedb_path := os.getenv("CGSO_LANCEDB_PATH"):
+        config.storage.lancedb_path = lancedb_path
     return config
 
 

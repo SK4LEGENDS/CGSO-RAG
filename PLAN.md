@@ -1,4 +1,4 @@
-# CGSO-RAG 2.0 — UI Plan
+# Pluto 2.0 — UI Plan
 
 **Status:** Phase 6 complete — landing, auth, chat UI and the FastAPI backend are shipped and wired together
 **Workspace:** `D:\VIT\SET_Conference\2.0\Dev` (empty — greenfield)
@@ -276,7 +276,7 @@ Roughly 10–14 focused hours total. Each phase ends with a checkpoint so you ca
 - `#F4EDEO` in your note is read as **`#F4EDE0`** (the letter O is not valid in a hex colour) — say if you meant something else.
 - The chat runs on a **mock engine**; no Python backend is started in this pass.
 - Copy about benchmarks/evaluation stays placeholder-labelled until real numbers exist.
-- Product name stays `CGSO-RAG` for now; a 2.0 rename is trivial later (one config constant).
+- Product name is **Pluto**; CGSO-RAG is the underlying confidence-gated RAG concept.
 
 ---
 

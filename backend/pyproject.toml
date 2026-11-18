@@ -5,6 +5,7 @@ filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["models", "data", "vendor", ".venv-ncm"]
 target-version = "py311"
 
 [tool.ruff.lint]

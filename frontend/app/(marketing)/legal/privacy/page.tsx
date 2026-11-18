@@ -31,8 +31,8 @@ export default function PrivacyPage() {
         <section>
           <h2 className="text-lg font-semibold text-navy">Contact</h2>
           <p className="mt-2">
-            <a className="text-coral-deep underline underline-offset-4" href="mailto:hello@cgso-rag.dev">
-              hello@cgso-rag.dev
+            <a className="text-coral-deep underline underline-offset-4" href="mailto:hello@pluto.dev">
+              hello@pluto.dev
             </a>
           </p>
         </section>

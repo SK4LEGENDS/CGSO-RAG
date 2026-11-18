@@ -1,0 +1,627 @@
+% IEEE conference paper: CGSO-RAG (draft for submission).
+% Placeholders: [TBD] = not yet measured; figure slots fall back to a box until the image
+% files exist in figures/. Verify every reference before submission (see references section).
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{textcomp}
+
+\newcommand{\figslotwide}[3]{%
+  \begin{figure*}[!t]
+    \centering
+    \IfFileExists{figures/#1}{%
+      \includegraphics[width=\textwidth]{figures/#1}%
+    }{%
+      \fbox{\parbox{0.9\textwidth}{\centering\vspace{3.2cm}\textit{[Figure slot: #2]}\vspace{3.2cm}}}%
+    }
+    \caption{#3}
+    \label{fig:#1}
+  \end{figure*}}
+
+\newcommand{\figslot}[3]{%
+  \begin{figure}[!t]
+    \centering
+    \IfFileExists{figures/#1}{%
+      \includegraphics[width=\columnwidth]{figures/#1}%
+    }{%
+      \fbox{\parbox{0.92\columnwidth}{\centering\vspace{2.4cm}\textit{[Figure slot: #2]}\vspace{2.4cm}}}%
+    }
+    \caption{#3}
+    \label{fig:#1}
+  \end{figure}}
+
+\algnewcommand{\algorithmicinput}{\textbf{Input:}}
+\algnewcommand{\algorithmicoutput}{\textbf{Output:}}
+\algnewcommand{\Input}{\item[\algorithmicinput]}
+\algnewcommand{\Output}{\item[\algorithmicoutput]}
+
+\begin{document}
+\setlength{\tabcolsep}{4pt}
+
+\title{CGSO-RAG: Confidence-Gated Retrieval-Augmented Generation with Open-Weight Typed-Decision Routing}
+
+\author{\IEEEauthorblockN{Author One}
+\IEEEauthorblockA{Department, University\\City, Country\\author1@example.org}
+\and
+\IEEEauthorblockN{Author Two}
+\IEEEauthorblockA{Department, University\\City, Country\\author2@example.org}}
+
+\maketitle
+
+\begin{abstract}
+Retrieval-augmented generation (RAG) systems usually retrieve for every question and return the
+answer without indicating how far it can be trusted. We present CGSO-RAG, a confidence-gated RAG
+system that scores every answer with three signals measured outside the generator and routes the
+answer through a decision gate that chooses one of four actions: accept, re-retrieve, verify, or
+regenerate. The gate's routing model is RSI-Jev, an open-weight typed-decision model that answers yes/no, choice and score questions, and the offline evaluation arm uses NCM, a hierarchical coarse-to-fine text generator. Generation runs on local models
+(Mistral-7B-Instruct-v0.3 or Qwen2.5-1.5B-Instruct) that expose token log-probabilities, so the
+token-confidence signal is measured on the model that wrote the answer. Storage, retrieval and
+ingestion share one embedded LanceDB database. On a 12-core CPU with no GPU, answers are streamed as they are generated. We report the design (five algorithms, 122 automated tests), the failure modes found during construction, and pilot measurements. Benchmark accuracy, calibration and comparison against published baselines are
+not yet measured; they are marked [TBD] and are the main open work.
+\end{abstract}
+
+\begin{IEEEkeywords}
+retrieval-augmented generation, confidence estimation, decision gate, open-weight models,
+on-device inference, vector database
+\end{IEEEkeywords}
+
+%--------------------------------------------------------------------------
+\section{Introduction}
+Retrieval-augmented generation grounds a language model's answer in retrieved passages, but the
+pipeline usually has two weaknesses. First, it retrieves for every question, including questions
+the model can answer without evidence, which wastes computation. Second, it returns an answer with no
+measure of how reliable it is. A fluent wrong answer and a fluent right answer look the same to the
+user.
+
+Adaptive retrieval methods address the first weakness by deciding when to retrieve
+\cite{jiang2023flare,su2024dragin,asai2023selfrag}. They use signals such as the probability of the
+next tokens or the model's own reflection tokens. Our work addresses both weaknesses in one loop.
+Each answer receives a confidence score C built from signals computed on the model's output and on
+the retrieval, and a gate maps C onto one of four actions: accept the answer, retrieve more
+evidence, verify each claim, or regenerate the query.
+
+Three design choices distinguish CGSO-RAG from a standard stack, and each was forced by a concrete
+constraint:
+\begin{enumerate}
+\item The gate's routing model is RSI-Jev \cite{rsijev}, an open-weight typed-decision model. The
+  closed decisions endpoint originally planned had no available credit, so the live path could not
+  run.
+\item The offline evaluation arm uses NCM \cite{ncm}. Its released generator returns no logits or
+  entropy, so the pre-retrieval entropy oracle in the original plan could not be computed without
+  patching third-party code. NCM therefore stays out of the serving path.
+\item All storage, from the corpus vectors to the query log, is one embedded LanceDB database
+  \cite{lancedb}, so retrieval, feedback and adaptive thresholds share one consistent state.
+\end{enumerate}
+
+We make four contributions.
+\begin{itemize}
+\item A bounded, traceable query pipeline with five algorithms specified in Section~\ref{sec:alg}.
+\item A confidence estimate that uses measured token probabilities and label-free grounding, and
+  a single-draft formula that does not count an unmeasured self-consistency term.
+\item A routing design that keeps the answer when the checker is unavailable, and a verification
+  rule that never rewrites an answer from zero supported claims.
+\item An empirical analysis of confidence-signal stability on local hardware: entropy collapse under greedy decoding, and the handling of checker unavailability. These findings transfer to any confidence-gated system.
+\end{itemize}
+
+%--------------------------------------------------------------------------
+\section{Related Work}
+\textbf{Adaptive retrieval.} FLARE retrieves when the generator's upcoming tokens are uncertain
+\cite{jiang2023flare}. DRAGIN extends this with information needs inferred from the generation
+\cite{su2024dragin}. Self-RAG trains the model to emit reflection tokens that decide retrieval and
+critique the output \cite{asai2023selfrag}. CGSO-RAG differs in two ways: its decision is taken by a
+separate, typed-decision model rather than by the generator, and it uses a fixed set of signals that
+can be computed without any training of the generator.
+
+Budgeted variants such as AB-RAG \cite{abrag2026} also bound retrieval cost. \textbf{Lexical and hybrid retrieval (method origins).} The following methods are used as they were first published; their age reflects that, not a survey choice. BM25 \cite{robertson2009bm25} is a strong lexical baseline,
+and reciprocal rank fusion \cite{cormack2009rrf} combines rankings without score normalisation. We
+fuse a dense ranking and a BM25 ranking with a weight $\alpha$ and show that the weight matters
+when the dense embedder is weak (Section~\ref{sec:results}).
+
+\textbf{Local generation.} Mistral-7B \cite{jiang2023mistral} and the Qwen2.5 family
+\cite{qwen25} are released under permissive licences and run on consumer hardware in reduced
+precision. We use them only through their log-probability outputs.
+
+\textbf{Vector storage.} Vector libraries such as Faiss \cite{faiss} and storage-based search \cite{annsearch} evaluate index throughput and I/O. Our store is an embedded table, so we report its storage behaviour rather than index throughput.
+
+\textbf{Confidence calibration.} Modern networks can be miscalibrated, and expected calibration error is the standard measure \cite{guo2017calibration}. Selective classification studies abstention under a risk budget \cite{geifman2017selective}. The decision gate in CGSO-RAG is a selective mechanism of this kind, applied to retrieval and verification rather than to a fixed classifier.
+
+\textbf{Evaluation datasets.} We plan to evaluate on TriviaQA \cite{joshi2017triviaqa}, HotpotQA
+\cite{yang2018hotpotqa}, Natural Questions \cite{kwiatkowski2019nq} and FEVER \cite{thorne2018fever},
+and to summarise with XSum \cite{narayan2018xsum} for the NCM arm, scored by ROUGE \cite{lin2004rouge}.
+None of these runs has been completed.
+
+%--------------------------------------------------------------------------
+\section{System Architecture}
+\label{sec:arch}
+Figure~\ref{fig:architecture} shows the six stages of a request: classification, retrieval, draft,
+scoring, gating and action. A single \texttt{Pipeline} object runs the loop and is used by the API,
+the experiment scripts and the tests, so the trace reported in the evaluation is the trace the user
+receives.
+
+\figslotwide{architecture.pdf}{architecture diagram: six stages and the store}{System architecture. Six stages run left to right: Classify, Retrieve, Draft, Score, Gate and Act. RSI-Jev chooses the gate action and checks claims in Verify. Each request is written to the query log, which feeds the TSO threshold update back into Gate. The NCM arm (dashed, offline) is not on the serving path. All persistent state lies in one LanceDB database (bottom).}
+
+The query classifier labels each question as simple, factoid, multi-hop or open-ended with rules, and
+flags rare entities that force retrieval. An optional zero-shot label from the generator replaces the
+rule label when enabled. Retrieval fuses dense cosine search and BM25 over the same chunk table.
+The generator writes one draft, streamed token by token. The confidence module scores the draft,
+the gate chooses an action, and the action is executed under explicit budgets on retrieval rounds, regenerations and model calls.
+
+%--------------------------------------------------------------------------
+\section{Algorithms}
+\label{sec:alg}
+We specify the system as five algorithms. Algorithm~\ref{alg:pipeline} is the outer loop; the others
+are the sub-procedures it calls.
+
+\begin{algorithm}[t]
+\caption{ANSWER: bounded query pipeline}\label{alg:pipeline}
+\begin{algorithmic}[1]
+\Input question $q$, scope $S$ (documents or $\emptyset$), budget $B$, thresholds $\theta$
+\Output answer $a$, action $\pi$, confidence $C$, trace $T$
+\State $c \gets \textsc{Classify}(q)$; $\theta \gets \theta_{c}$
+\State $r \gets \textsc{Retrieve}(q, S)$ \Comment{if $c \neq$ simple or a rare entity is present}
+\Loop
+  \If{$B$ exhausted} \State \Return best draft so far, \textit{abstained} \EndIf
+  \State $a, \ell \gets \textsc{Draft}(q, r)$ \Comment{streams tokens; $\ell$ = token log-probabilities}
+  \State $C, s \gets \textsc{Confidence}(\ell, a, r)$
+  \State $\pi \gets \textsc{Gate}(C, \theta, a)$
+  \If{$\pi = $ accept} \State \Return $(a, \pi, C)$
+  \ElsIf{$\pi = $ re-retrieve \textbf{and} retrieval budget remains} \State $r \gets \textsc{Retrieve}(q, S, \text{deeper})$
+  \ElsIf{$\pi = $ verify}
+    \State $a \gets \textsc{Verify}(a, r)$; \Return $(a, \pi, C)$
+  \ElsIf{$\pi = $ regenerate \textbf{and} regeneration budget remains}
+    \State $q' \gets \textsc{Rewrite}(q)$; $r \gets \textsc{Retrieve}(q', S)$
+  \Else \;\Return $(a, \pi, C)$ \Comment{budget exhausted: keep the draft, flagged}
+  \EndIf
+\EndLoop
+\end{algorithmic}
+\end{algorithm}
+
+Algorithm~\ref{alg:confidence} computes the confidence. Token confidence and grounding are both
+label-free: neither has fitted constants.
+
+\begin{algorithm}[t]
+\caption{CONFIDENCE: signals and score for one draft}\label{alg:confidence}
+\begin{algorithmic}[1]
+\Input token log-probabilities $\ell_{1..n}$, draft $a$, passages $P$, dense scores $d$, drafts $\mathcal{A}$
+\Output $C$, signals $(\tau, \sigma, g, \rho)$, measured flag $m$
+\State $\tau \gets \exp\!\big(\tfrac{1}{n}\sum_i \ell_i\big)$ \Comment{token confidence}
+\State $w \gets \textsc{ContentWords}(a) \setminus \textsc{Stopwords}$, $|w| \geq 4$
+\State $g \gets |\{x \in w : x \in \textsc{Tokens}(P)\}| / |w|$ \Comment{grounding}; $g \gets 0.5$ if $w = \emptyset$
+\State $\rho \gets \textsc{Gap}(d)$ \Comment{top dense hit vs. next non-overlapping passage}
+\If{$\tau \geq \theta_{\text{lazy-ets}}$ \textbf{and} $\rho \geq \theta_{\text{lazy-rsg}}$}
+  \State $\sigma \gets \sigma_{\text{prior}}$; $m \gets$ \textit{skipped}
+\ElsIf{$|\mathcal{A}| < 2$} \Comment{single draft: self-consistency not measured}
+  \State $m \gets$ \textit{false}; $C \gets \frac{0.40\,\tau + 0.35\,g + 0.25\,\rho}{1.00}$
+  \State \Return $(C, (\tau, \bot, g, \rho), m)$
+\Else
+  \State $\sigma \gets \textsc{MeanPairwiseSimilarity}(\mathcal{A})$; $m \gets$ \textit{true}
+\EndIf
+\State $C \gets 0.40\,\tau + 0.35\,\sigma + 0.25\,\rho$
+\State \Return $(C, (\tau, \sigma, g, \rho), m)$
+\end{algorithmic}
+\end{algorithm}
+
+Algorithm~\ref{alg:gate} is the decision gate. The allowed set depends only on $C$ and the thresholds,
+so the router can choose only among actions the thresholds permit.
+
+\begin{algorithm}[t]
+\caption{GATE: action selection with a routing model}\label{alg:gate}
+\begin{algorithmic}[1]
+\Input confidence $C$, thresholds $\theta_h > \theta_m > \theta_l$, router $R$, draft $a$
+\Output action $\pi$, source $\in \{\text{model}, \text{rules}\}$
+\State $\mathcal{K} \gets \{\text{regenerate}\}$
+\If{$C \geq \theta_l$} $\mathcal{K} \gets \mathcal{K} \cup \{\text{verify}\}$ \EndIf
+\If{$C \geq \theta_m$} $\mathcal{K} \gets \mathcal{K} \cup \{\text{re-retrieve}\}$ \EndIf
+\If{$C \geq \theta_h$} $\mathcal{K} \gets \mathcal{K} \cup \{\text{accept}\}$ \EndIf
+\State $\pi_{\text{rule}} \gets$ accept if $C \geq \theta_h$; re-retrieve if $C \geq \theta_m$; verify if $C \geq \theta_l$; else regenerate
+\State $p \gets R.\textsc{Choice}(\text{state}(C, \theta, \mathcal{K}, a))$ \Comment{probabilities over four actions}
+\If{$p$ is unavailable or empty} \Return $(\pi_{\text{rule}}, \text{rules})$ \EndIf
+\State $\pi \gets \arg\max_{k \in \mathcal{K}} p_k$; \Return $(\pi, \text{model})$
+\end{algorithmic}
+\end{algorithm}
+
+Algorithm~\ref{alg:verify} is the verification step. Its key property is that the answer is never
+rewritten from zero supported claims.
+
+\begin{algorithm}[t]
+\caption{VERIFY: claim-level checking without rewriting from nothing}\label{alg:verify}
+\begin{algorithmic}[1]
+\Input draft $a$, passages $P$, router $R$
+\Output answer $a'$, status $\in \{\text{kept}, \text{repaired}, \text{unverified}\}$
+\State $\mathcal{S} \gets \textsc{SplitSentences}(a)$ with markup removed; $\mathcal{C} \gets \{s \in \mathcal{S} : |s| \geq 15, s \text{ is a statement}\}$
+\State $v \gets R.\textsc{CheckAll}(\mathcal{C}, P)$ \Comment{each: supported / unsupported / unchecked}
+\State $U \gets \{s : v_s = \text{unsupported}\}$ \Comment{unchecked claims are never removed}
+\If{$U = \emptyset$} \Return $(a, \text{kept})$
+\ElsIf{$|U| < |\mathcal{C}|$} \Return $(\textsc{RemoveSentences}(a, U), \text{repaired})$
+\Else \;\Return $(a, \text{unverified})$ \Comment{nothing confirmed: keep, mark}
+\EndIf
+\end{algorithmic}
+\end{algorithm}
+
+Algorithm~\ref{alg:tso} is the adaptive threshold update, run after feedback.
+
+\begin{algorithm}[t]
+\caption{TSO-UPDATE: per-class threshold adaptation}\label{alg:tso}
+\begin{algorithmic}[1]
+\Input class $c$, confidence $C$, label $y \in \{\text{correct}, \text{wrong}\}$, learning rate $\eta = 0.02$
+\Output updated thresholds $(\theta_h, \theta_m, \theta_l)_c$
+\If{$y = $ correct} \State $\theta_h \gets \theta_h - \eta$; $\theta_m \gets \theta_m - \eta/2$; $\theta_l \gets \theta_l - \eta/4$
+\Else \State $k \gets 1.5$ if $C \geq \theta_h$ else $1$ \Comment{an accepted wrong answer costs more}
+\State $\theta_h \gets \theta_h + k\eta$; $\theta_m \gets \theta_m + \eta/2$; $\theta_l \gets \theta_l + \eta/4$
+\EndIf
+\State clamp $\theta_h \in [0.55, 0.95]$, $\theta_m \in [0.25, \theta_h - 0.05]$, $\theta_l \in [0.05, \theta_m - 0.05]$
+\State persist the triple for $c$
+\end{algorithmic}
+\end{algorithm}
+
+%--------------------------------------------------------------------------
+\section{Routing with RSI-Jev}
+\label{sec:router}
+RSI-Jev answers typed questions: a state plus a question of a declared type (\texttt{choice},
+\texttt{noul}, or \texttt{score}). It returns probabilities over the options in one forward pass.
+Algorithm~\ref{alg:gate} uses it as a \texttt{choice} over the four actions with the criteria for each
+action. Claim checking uses a \texttt{noul} question per claim, and the whole-answer check used for
+weak grounding uses the same question.
+
+We run RSI-Jev in-process through the \texttt{rsijev.Decider} class with the local 0.8B text
+checkpoint (\texttt{shgao/rsi-jev-v1.0-qwen3.5-0.8b}, Apache-2.0 weights; code MIT). The package is
+pinned to commit \texttt{dac39c0}. Two failures were found and corrected during construction:
+
+\begin{enumerate}
+\item \textbf{Import race.} The generator's warm-up thread and a health check imported
+  \texttt{transformers} concurrently; one import observed a partly initialised module. All lazy
+  imports now share one lock.
+\item \textbf{Permanent disablement.} A failed load was cached for the lifetime of the process, so
+  one transient error disabled the gate until restart. The router now retries after a short wait.
+\end{enumerate}
+
+A third issue concerns semantics rather than code: a claim whose check did not return an answer was
+treated as unsupported, which rewrote good answers. Such claims are now recorded as \emph{unchecked}
+and kept (Algorithm~\ref{alg:verify}).
+
+%--------------------------------------------------------------------------
+\section{Confidence Estimation}
+\label{sec:conf}
+The score C combines three signals that do not require labelled data:
+
+\textbf{Token confidence} $\tau$ is the geometric mean of the probabilities the generator assigned to
+the tokens it emitted. With greedy decoding this is the model's own certainty; it needs no fitted
+constants. The generator is the only component that can supply this signal, so it is measured on the
+model that wrote the answer (Qwen2.5-1.5B or Mistral-7B, reading the scores of \texttt{generate}).
+
+\textbf{Grounding} $g$ is the fraction of the answer's content words (length at least four, stopwords
+removed) that occur in the retrieved passages. It does not measure truth; it measures whether the
+answer uses the document's vocabulary.
+
+\textbf{Retrieval gap} $\rho$ is the difference between the top dense score and the best score of a
+passage that is not a neighbouring overlap of the top passage, normalised as in the implementation.
+
+\textbf{Self-consistency} $\sigma$ is defined only when at least two drafts exist. With one draft it
+is not measured, and it is removed from C rather than set to a neutral constant.
+
+\textbf{Single-draft formula.} With one draft, C = $0.40\,\tau + 0.35\,g + 0.25\,\rho$. An earlier
+version counted a neutral $\sigma = 0.5$; this lowered every single-draft answer by about 0.18 and was
+removed.
+
+\textbf{Why not entropy.} The first version of $\tau$ was an entropy-trend score: a line was fitted
+to the token entropies and the slope was divided by the mean entropy. Greedy answers have mean entropy
+near zero, so the relative slope exploded and a logistic curve saturated at 0 or 1. On real answers
+the same kind of output scored between 0.03 and 1.0, and a steadily rising uncertainty over a
+96-token answer scored 0.00. Replacing it with the geometric mean probability removed the saturation.
+
+%--------------------------------------------------------------------------
+\section{Generation and Streaming}
+Two local models run through one class: Mistral-7B-Instruct-v0.3 and Qwen2.5-1.5B-Instruct, both loaded in bfloat16 on CPU. Both expose per-token scores, so the token-confidence signal is available for either.
+
+The draft is generated in a worker thread. A \texttt{TextIteratorStreamer} delivers tokens to the
+coroutine that streams them to the client, so the answer is shown as it is written.
+If verification later changes the answer, the final text replaces the streamed text. The confidence
+is computed on the complete draft, not on the streamed prefix.
+
+%--------------------------------------------------------------------------
+\section{Storage and Ingestion}
+\label{sec:storage}
+All persistent state is one embedded LanceDB database with no server process. Table~\ref{tab:tables}
+lists the five tables. A query-log row is updated in place when feedback arrives; re-ingesting a
+document replaces that document's chunks and nothing else.
+
+\begin{table}[!t]
+\caption{Tables in the LanceDB database and their writers.}\label{tab:tables}
+\centering
+{\footnotesize\begin{tabular}{@{}llp{3.2cm}@{}}
+\toprule
+Table & Contents & Written by \\
+\midrule
+\texttt{chunks} & text, raw sentence, vector, source, origin, page, block type, heading, neighbours & seed build, \texttt{POST /ingest} \\
+\texttt{query\_log} & question, class, action, confidence, signals, cost, trace (JSON) & every request \\
+\texttt{feedback} & correctness label and its source & \texttt{POST /feedback}, verification \\
+\texttt{thresholds} & per-class $(\theta_h,\theta_m,\theta_l)$ & TSO-UPDATE \\
+\texttt{security\_log} & quarantined blocks, metadata strips, reasons & ingest sanitiser \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Ingestion (Algorithm~\ref{alg:ingest}) first parses the file into typed blocks. PDFs are parsed with PyMuPDF, which keeps font size and colour so that hidden text can be detected; the Docling layout parser was not used. Five sanitiser checks run before anything is indexed:
+tiny fonts, near-white text, a set of prompt-injection phrasings, removal of document metadata, and
+an outlier test against the document's centroid. Flagged blocks are quarantined and logged. \textbf{Contextual proposition chunking (CPC).} Chunking follows one rule per block type. A heading is never a standalone chunk; it becomes the parent context of the blocks after it. A paragraph is split into sentences (propositions), and each proposition is stored with its parent heading, its previous and next proposition, its document and its page. The indexed text wraps these fields, so retrieval matches on context while the reader sees the proposition. Tables, code blocks and figures are atomic: a table carries its caption and column names, code carries its first comment, and a figure carries the caption on its page. Sentence splitting is rule-based; a dependency parser is not used. CPC is not ablated against fixed-width windows in this paper (see Limitations).
+
+\begin{algorithm}[t]
+\caption{INGEST: parse, sanitise, chunk and store}\label{alg:ingest}
+\begin{algorithmic}[1]
+\Input file $f$, scope origin $o$
+\Output indexed chunk count, quarantine counts
+\State $\mathcal{B} \gets \textsc{Parse}(f)$ \Comment{typed blocks; route by extension}
+\For{each block $b \in \mathcal{B}$}
+  \If{$b$ fails a check (font, contrast, injection pattern)} quarantine and log \EndIf
+\EndFor
+\State $\mathcal{B}' \gets$ blocks that passed; metadata removed and logged
+\State remove blocks whose centroid similarity is an outlier
+\State $\mathcal{K} \gets \textsc{Chunk}(\mathcal{B}')$ \Comment{headings as context; sentences with neighbours; tables and code atomic}
+\State $\mathbf{v} \gets \textsc{Embed}(\mathcal{K}.\text{text})$
+\State delete rows with the same $(o, f)$; insert $\mathcal{K}$ with vectors into \texttt{chunks}
+\end{algorithmic}
+\end{algorithm}
+
+Retrieval runs over the same table, and storage-based approximate nearest-neighbour search is a known cost driver for such tables \cite{annsearch}. Dense search is LanceDB cosine search, prefiltered to the chunks of
+the selected documents when a chat is scoped to some documents. BM25 is rebuilt in memory from the
+table at startup and after each upload. The two rankings are fused with weight $\alpha$.
+
+\figslot{storage.pdf}{ingest and storage flow}{Ingestion and storage flow: a file becomes typed blocks,
+then indexed chunks, and every request writes one row to \texttt{query\_log}.}
+
+%--------------------------------------------------------------------------
+\section{Offline NCM Arm}
+NCM is a hierarchical coarse-to-fine text generator: a multiscale residual VQ-VAE encodes a text as a hierarchy of discrete codes, and a transformer predicts the hierarchy one level at a time, each level in parallel \cite{ncm}. We chose it as the evaluation arm for summarisation because its generation order matches a coarse-to-fine summary. It runs in its own environment with its own torch build, and the serving API never imports it. The released checkpoint exposes no logits or entropy that the gate could use, and importing it would add a second deep-learning runtime to the API process.  The arm measures ROUGE-1, ROUGE-2 and ROUGE-L of generated summaries on XSum \cite{narayan2018xsum} document--summary pairs, using \texttt{scripts/ncm\_eval.py} with a 512-token document prefix. The arm is reported separately and is never pooled with the RAG results. No XSum run is reported in this paper.
+
+%--------------------------------------------------------------------------
+\section{Experimental Setup}
+\label{sec:setup}
+\begin{table}[!t]
+\caption{Experimental platform.}\label{tab:platform}
+\centering
+{\footnotesize\begin{tabular}{@{}ll@{}}
+\toprule
+Component & Value \\
+\midrule
+CPU & AMD Ryzen AI Max+ 392 (12 cores, 24 threads) \\
+Memory & 32 GB \\
+GPU & none used \\
+Operating system & Windows 11 (build 26300) \\
+Python & 3.12.14 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[!t]
+\caption{Software components and pinned versions.}\label{tab:software}
+\centering
+{\footnotesize\begin{tabular}{@{}lll@{}}
+\toprule
+Component & Version / source & Role \\
+\midrule
+LanceDB & 0.41.0 & embedded vector and table store \\
+transformers & 5.17.0 & local model loading and generation \\
+torch & 2.15.0 (CPU) & tensor runtime \\
+PyMuPDF & 2.1 & PDF parsing and figure extraction \\
+RSI-Jev & commit \texttt{dac39c0} & gate and claim checking \\
+Mistral-7B-Instruct & v0.3, Apache-2.0 & generator (standard profile) \\
+Qwen2.5-1.5B-Instruct & Apache-2.0 & generator (fast profile) \\
+FastAPI / uvicorn & 0.115.14 / 0.35.0 & API \\
+Next.js / React & 15.5.29 / 19.3.1 & web interface \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\textbf{Dense embedder.} Dense retrieval uses \texttt{hashing-unigram-v2}: a signed hashing-trick embedding of unigram tokens into 384 dimensions, L2-normalised, with no pretrained weights. Every system in a comparison uses this embedder, the same index, the same generator for its profile, and the same hardware.
+
+\textbf{Profiles.} Three configuration files define the operating points: \emph{default}
+(deterministic mock models, used by the tests), \emph{mistral-cpu} (Mistral generation, one regeneration, Mistral classifier enabled) and \emph{fast-cpu} (Qwen2.5-1.5B, one draft, no self-consistency samples, no regeneration, no LLM classifier).
+
+\textbf{Benchmark protocol (planned).} Datasets: TriviaQA, HotpotQA, Natural Questions, FEVER.
+Each is run with the same index, the same models and the same profile; each condition is repeated
+with three seeds and reported with a 95\% bootstrap interval. Baselines: always-retrieve (the same pipeline with retrieval on every query), and FLARE, DRAGIN, Self-RAG and AB-RAG re-implemented from their descriptions on that same index, embedder, generator and hardware; an official implementation is used where one exists. None of these runs
+has been executed.
+
+\textbf{Metrics.} Accuracy: exact match (EM) and token F1; FEVER accuracy. Confidence: expected
+calibration error (ECE), Brier score and AUROC of C for correctness. Efficiency: retrieval reduction, model calls per question, early-exit rate. Actions: distribution and per-action success rate. Cost is reported as model calls and retrieval rounds per question.
+
+%--------------------------------------------------------------------------
+\section{Results}
+\label{sec:results}
+We separate three kinds of result: engineering verification (measured and reproducible), pilot
+measurements on one document collection, and benchmark results (not yet measured).
+
+\subsection{Engineering verification}
+The implementation has 122 automated tests across 15 modules, all passing on the pinned versions, with
+lint clean. Table~\ref{tab:tests} lists the coverage by module.
+
+\begin{table}[!t]
+\caption{Automated test coverage by module (122 tests, all passing).}\label{tab:tests}
+\centering
+{\footnotesize\begin{tabular}{@{}lr|lr@{}}
+\toprule
+Module & Tests & Module & Tests \\
+\midrule
+ingest (parsers, sanitiser, chunker, pipeline, API) & 23 & retrieval & 5 \\
+RSI-Jev router & 10 & scoped retrieval (API) & 5 \\
+gate & 9 & storage (LanceDB) & 8 \\
+generation and streaming & 8 & TSO & 6 \\
+pipeline & 8 & verification & 3 \\
+QCC & 8 & answer text (splitting, trimming) & 6 \\
+confidence & 8 & API & 7 \\
+grounding and groundedness & 8 & & \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Pilot confidence signals}
+Table~\ref{tab:signals} shows the signals for three queries on the fast profile. The values
+illustrate the signal ranges; they are not evidence of calibration.
+
+\begin{table}[!t]
+\caption{Pilot signal values (fast profile). $\tau$: token confidence, $g$: grounding, $\rho$: retrieval gap.}\label{tab:signals}
+\centering
+{\footnotesize\begin{tabular}{@{}lrrrrl@{}}
+\toprule
+Query & $\tau$ & $g$ & $\rho$ & $C$ & Statement \\
+\midrule
+Recommendations & 0.75 & 0.91 & 0.31 & 0.70 & grounded \\
+Overview & 0.65 & 0.58 & 0.26 & 0.53 & partly grounded \\
+Confidence definition & 0.52 & 0.60 & 0.00 & 0.42 & grounded \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\figslot{fig-signals.pdf}{pilot signal values}{Pilot signal values for the three queries of Table~\ref{tab:signals}. Values illustrate ranges; they are not evidence of calibration.}
+
+The third row is an instructive case. Its grounding is high because the answer repeats architecture
+vocabulary, yet the retrieval gap is zero and parts of the answer are inaccurate. This is the failure
+mode that lexical grounding cannot detect, and it motivates the calibration study in
+Section~\ref{sec:benchmark}.
+
+\subsection{Retrieval sensitivity to the fusion weight}
+On one document (52 chunks, scoped), the recommendations passages were absent from the top five at
+$\alpha = 0.5$ and present at $\alpha = 0.2$ (two of five passages) and at $\alpha = 0$ (three of five).
+This is a single-query observation and should be read as an illustration of the dependence on the embedder, not as a measured effect size. The embedder is the hashing model of Section~\ref{sec:setup}: it has no learned semantics, so a paraphrased question shares few features with the passage that answers it. A comparison with a learned embedder is planned; no such run is reported here.
+
+\figslot{fig-alpha-sensitivity.pdf}{alpha sensitivity}{Recommendation passages in the top five as a function of the fusion weight $\alpha$ (one query, one document).}
+
+\subsection{Benchmark results}
+\label{sec:benchmark}
+The benchmark tables below are placeholders. No value in them has been measured.
+
+\begin{table*}[!t]
+\caption{Accuracy and calibration on the benchmark datasets [TBD].}\label{tab:benchmark}
+\centering
+{\footnotesize\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Dataset & System & EM & F1 & ECE $\downarrow$ & Brier $\downarrow$ & AUROC $\uparrow$ \\
+\midrule
+TriviaQA & CGSO-RAG & [TBD] & [TBD] & [TBD] & [TBD] & [TBD] \\
+TriviaQA & Always-retrieve & [TBD] & [TBD] & -- & -- & -- \\
+HotpotQA & CGSO-RAG & [TBD] & [TBD] & [TBD] & [TBD] & [TBD] \\
+HotpotQA & Always-retrieve & [TBD] & [TBD] & -- & -- & -- \\
+NQ & CGSO-RAG & [TBD] & [TBD] & [TBD] & [TBD] & [TBD] \\
+FEVER & CGSO-RAG & acc.\ [TBD] & -- & [TBD] & [TBD] & [TBD] \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table}[!t]
+\caption{Efficiency and action distribution [TBD].}\label{tab:efficiency}
+\centering
+{\footnotesize\begin{tabular}{@{}lrrr@{}}
+\toprule
+System & Retrieval reduction & Model calls per question & Early exit \\
+\midrule
+CGSO-RAG & [TBD] & [TBD] & [TBD] \\
+Always-retrieve & 0\% & [TBD] & -- \\
+FLARE / DRAGIN / Self-RAG / AB-RAG & [TBD] & [TBD] & -- \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[!t]
+\caption{Ablations (planned) [TBD].}\label{tab:ablation}
+\centering
+{\footnotesize\begin{tabular}{@{}lrr@{}}
+\toprule
+Variant & EM & ECE $\downarrow$ \\
+\midrule
+Full system & [TBD] & [TBD] \\
+Without grounding (single-draft score) & [TBD] & [TBD] \\
+Without RSI-Jev gate (rules only) & [TBD] & [TBD] \\
+Without RSI-Jev claim check & [TBD] & [TBD] \\
+Without retrieval-gap term & [TBD] & [TBD] \\
+Always retrieve & [TBD] & [TBD] \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\figslot{calibration.pdf}{reliability diagram of C}{Reliability diagram of C against empirical accuracy,
+per dataset [TBD: produced by the evaluation pipeline].}
+
+
+
+\figslot{ui.png}{screenshot of the chat interface}{Chat interface: the streamed answer, its
+groundedness statement, and the evidence panel with the signals of Table~\ref{tab:signals}.}
+
+%--------------------------------------------------------------------------
+\section{Discussion}
+Three observations from construction are, in our view, the most transferable.
+
+First, the confidence signal should be checked for numerical stability before it is interpreted. The
+entropy-trend score was mathematically reasonable, but dividing by a near-zero mean made it collapse on
+the outputs that matter most: confident greedy answers. A signal that is undefined in the regime of
+interest will not be recovered by fitting constants.
+
+Second, the handling of an unavailable checker decides what a failure looks like to the user. Treating
+an unanswered claim as unsupported rewrote good answers from nothing. Recording such claims as unchecked
+and keeping them keeps the system conservative.
+
+Third, retrieval quality dominates the gate. With a weak embedder, the fusion weight changed which
+passages reached the generator, and the generator cannot be more faithful than its evidence. Several
+answers in the pilot were fluent and partly unsupported for exactly this reason.
+
+%--------------------------------------------------------------------------
+\section{Limitations}
+\begin{itemize}
+\item \textbf{No benchmark results.} The central empirical claims, accuracy and calibration under the
+  gate, are not yet measured. The paper therefore reports design and pilot measurements only.
+\item \textbf{Lexical grounding.} Grounding measures vocabulary overlap, not truth; the pilot shows a
+  high-grounding answer that is partly inaccurate.
+\item \textbf{Weak embedder.} The hashing embedder matches words, not meaning; paraphrased questions
+  retrieve poorly, and the retrieval results depend on $\alpha$.
+\item \textbf{Single platform.} Results are for one CPU and one Windows configuration.
+\item \textbf{Small corpus.} The pilot document collection contains about 110 chunks, several of them
+  from the system's own description.
+\item \textbf{Thresholds unset from data.} The gate thresholds are defaults; the adaptive optimiser has
+  not been evaluated.
+\item \textbf{No multimodal evaluation.} Figures are indexed by file name only, since no image captioner is wired (Moondream2 is not installed). Retrieval over image content is not evaluated.\n\item \textbf{CPC not ablated.} Proposition chunking is not compared with fixed-width windows, so its effect on retrieval quality is unmeasured.\n\item \textbf{NCM not in the loop.} The NCM arm is evaluated offline only.
+\end{itemize}
+
+%--------------------------------------------------------------------------
+\section{Conclusion}
+We described CGSO-RAG, a confidence-gated retrieval-augmented system that runs on local, open-weight
+components. Its contributions are a bounded and traceable pipeline specified as five algorithms, a
+label-free confidence estimate, a routing design that does not penalise an unavailable checker, and an
+analysis of the failure modes found on commodity CPU hardware. The engineering is verified by 122
+automated tests.  The question that determines whether the gate is useful,
+namely how well C predicts correctness, remains to be answered by the benchmark runs in
+Section~\ref{sec:benchmark}.
+
+\section*{Acknowledgment}
+[To be completed.]
+
+%--------------------------------------------------------------------------
+\begin{thebibliography}{99}
+% Verify every entry against the original publication before submission.
+\bibitem{jiang2023flare} Z. Jiang \emph{et~al.}, ``Active retrieval augmented generation,'' in \emph{Proc. EMNLP}, 2023.
+\bibitem{su2024dragin} W. Su \emph{et~al.}, ``DRAGIN: Dynamic retrieval augmented generation based on the real-time information needs of large language models,'' in \emph{Proc. ACL}, 2024.
+\bibitem{asai2023selfrag} A. Asai \emph{et~al.}, ``Self-RAG: Learning to retrieve, generate, and critique through self-reflection,'' arXiv:2310.11511, 2023.
+\bibitem{lewis2020rag} P. Lewis \emph{et~al.}, ``Retrieval-augmented generation for knowledge-intensive NLP tasks,'' in \emph{Proc. NeurIPS}, 2020.
+\bibitem{robertson2009bm25} S. Robertson and H. Zaragoza, ``The probabilistic relevance framework: BM25 and beyond,'' \emph{Found. Trends Inf. Retr.}, vol.~3, no.~4, 2009.
+\bibitem{cormack2009rrf} G.~V. Cormack, C.~L.~A. Clarke, and S.~B\"{u}ttcher, ``Reciprocal rank fusion outperforms Condorcet and individual rank learning methods,'' in \emph{Proc. SIGIR}, 2009.
+\bibitem{jiang2023mistral} A.~Q. Jiang \emph{et~al.}, ``Mistral 7B,'' arXiv:2310.06825, 2023.
+\bibitem{qwen25} Qwen Team, ``Qwen2.5 technical report,'' arXiv:2412.15115, 2024.
+\bibitem{rsijev} S. Gao, ``RSI-Jev: typed-decision models,'' software, GitHub, \url{https://github.com/Shanghua-Gao/RSI-Jev} (commit dac39c0, 2026), code under the MIT licence. Typed decisions are yes/no probabilities (\texttt{noul}), option choice (\texttt{choice}) and rubric scores (\texttt{score}). Checkpoint used: Hugging Face \texttt{shgao/rsi-jev-v1.0-qwen3.5-0.8b}, weights under Apache-2.0, \url{https://huggingface.co/shgao/rsi-jev-v1.0-qwen3.5-0.8b}.
+\bibitem{ncm} H. Kumbong \emph{et~al.}, ``Next-Concept Modeling: Fast, Parallel Coarse-to-Fine Text Generation,'' arXiv:2610.14162, 2026. Code: \url{https://github.com/HazyResearch/ncm}.
+\bibitem{annsearch} [Authors to be copied from IEEE Xplore], ``Storage-Based Approximate Nearest Neighbor Search: What are the Performance, Cost, and I/O Characteristics?,'' IEEE conference publication, doi to be copied from IEEE Xplore record 11242094, year to be confirmed.
+\bibitem{faiss} [Authors to be copied from IEEE Xplore], ``The Faiss library,'' IEEE journal, 2025 (record 11202651), to be confirmed.
+\bibitem{lancedb} LanceDB, ``LanceDB: developer-friendly embedded vector database,'' \url{https://github.com/lancedb/lancedb}.
+\bibitem{guo2017calibration} C. Guo, G. Pleiss, Y. Sun, and K.~Q. Weinberger, ``On calibration of modern neural networks,'' in \emph{Proc. ICML}, 2017.\n\bibitem{geifman2017selective} Y. Geifman and R. El-Yaniv, ``Selective classification for deep neural networks,'' in \emph{Proc. NeurIPS}, 2017 (arXiv:1705.08500).\n\bibitem{abrag2026} AB-RAG: Adaptive Budgeted Retrieval-Augmented Generation for Reliable Question Answering, arXiv:2606.29090, 2026. [Authors to be confirmed from the arXiv record.]
+
+\bibitem{joshi2017triviaqa} M. Joshi \emph{et~al.}, ``TriviaQA: A large scale distantly supervised challenge dataset for reading comprehension,'' in \emph{Proc. ACL}, 2017.
+\bibitem{yang2018hotpotqa} Z. Yang \emph{et~al.}, ``HotpotQA: A dataset for diverse, explainable multi-hop question answering,'' in \emph{Proc. EMNLP}, 2018.
+\bibitem{kwiatkowski2019nq} T. Kwiatkowski \emph{et~al.}, ``Natural Questions: A benchmark for question answering research,'' \emph{Trans. ACL}, 2019.
+\bibitem{thorne2018fever} J. Thorne \emph{et~al.}, ``FEVER: A large-scale dataset for fact extraction and verification,'' in \emph{Proc. NAACL}, 2018.
+\bibitem{narayan2018xsum} S. Narayan, S.~B. Cohen, and M. Lapata, ``Don't give me the details, just the summary! Topic-aware convolutional neural networks for extreme summarization,'' in \emph{Proc. EMNLP}, 2018.
+\bibitem{lin2004rouge} C.-Y. Lin, ``ROUGE: A package for automatic evaluation of summaries,'' in \emph{Text Summarization Branches Out}, 2004.
+\end{thebibliography}
+
+\end{document}

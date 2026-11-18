@@ -1,4 +1,4 @@
-# CGSO-RAG UI (2.0)
+# Pluto UI (2.0)
 
 Front-end for the confidence-gated RAG system. Next.js 15 App Router, TypeScript, Tailwind CSS v4.
 
