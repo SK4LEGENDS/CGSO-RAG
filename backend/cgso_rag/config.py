@@ -165,6 +165,10 @@ class NCMConfig(BaseModel):
     server_script: str = "scripts/ncm_server.py"
     timeout_s: float = 30.0
     min_document_chars: int = 600  # NCM was trained on full news articles; short text gives nothing
+    # NCM writes free text, and the 0.8B verifier passes fluent nonsense at the usual 0.5
+    # claim threshold, so a summary must clear a higher bar and reuse the passages' words.
+    accept_threshold: float = 0.8
+    min_grounded_share: float = 0.8
 
 
 class StorageConfig(BaseModel):

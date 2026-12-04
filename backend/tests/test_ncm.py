@@ -68,14 +68,18 @@ def test_server_handler_validates_and_summarises() -> None:
 
 
 class FakeNCM:
-    def __init__(self, text: str = "The pipeline gates answers on confidence.", fail: bool = False) -> None:
+    """Returns `text`, or by default the first sentence of the passages (a faithful summary)."""
+
+    def __init__(self, text: str | None = None, fail: bool = False) -> None:
         self.text, self.fail, self.calls = text, fail, 0
 
     async def summarise(self, text: str) -> NCMSummary:
         self.calls += 1
         if self.fail:
             raise NCMError("server down")
-        return NCMSummary(self.text, 3.2, 480, False)
+        summary = self.text or text.split(". ")[0].rstrip(".") + "."
+        self.last = summary
+        return NCMSummary(summary, 3.2, 480, False)
 
 
 def _router_says(pipeline, supported: bool, checked: bool = True) -> None:  # noqa: ANN001
@@ -91,7 +95,7 @@ async def test_verified_ncm_summary_is_the_answer(components) -> None:
     _router_says(pipeline, supported=True)
     result = await pipeline.run("What is this document about?")
 
-    assert result.answer == "The pipeline gates answers on confidence."
+    assert result.answer == pipeline.ncm.last
     assert result.model == MODEL_NAME and result.action == "accept"
     assert result.confidence == pytest.approx(0.82)
     ids = [step.id for step in result.trace]
@@ -101,15 +105,56 @@ async def test_verified_ncm_summary_is_the_answer(components) -> None:
 
 async def test_unsupported_ncm_summary_falls_back_to_the_reader(components) -> None:
     pipeline = components.pipeline
-    pipeline.ncm = FakeNCM(text="Authorities in Delhi run the largest solar plant.")
+    pipeline.ncm = FakeNCM()
     _router_says(pipeline, supported=False)
     result = await pipeline.run("What is this document about?")
 
-    assert "Delhi" not in result.answer
     assert result.model != MODEL_NAME and result.cost.llm_calls >= 1
     assert any("NCM draft rejected" in note for note in result.notes)
     ncm_step = next(step for step in result.trace if step.id == "ncm")
     assert "not supported" in ncm_step.detail and "Reader" in ncm_step.detail
+
+
+async def test_ncm_summary_needs_more_than_the_usual_claim_score(components) -> None:
+    pipeline = components.pipeline
+    pipeline.ncm = FakeNCM()
+
+    async def lukewarm(claim, evidence):  # noqa: ANN001, ANN202
+        return ClaimCheck(claim=claim, supported=True, score=0.68, checked=True)
+
+    pipeline.router.verify_claim = lukewarm  # passes the 0.5 claim bar, not NCM's 0.8
+    result = await pipeline.run("What is this document about?")
+    assert result.model != MODEL_NAME
+
+
+@pytest.mark.parametrize(
+    ("summary", "reason"),
+    [
+        ("A company that developed practical ways to identify and identified image images.", "repeats itself"),
+        ("Authorities in Delhi run the largest solar plant.", "of its words are in the passages"),
+    ],
+)
+async def test_garbled_or_foreign_ncm_summaries_never_reach_rsi_jev(components, summary: str, reason: str) -> None:
+    pipeline = components.pipeline
+    pipeline.ncm = FakeNCM(text=summary)
+    calls = []
+
+    async def verify_claim(claim, evidence):  # noqa: ANN001, ANN202
+        calls.append(claim)
+        return ClaimCheck(claim=claim, supported=True, score=0.99, checked=True)
+
+    pipeline.router.verify_claim = verify_claim
+    result = await pipeline.run("What is this document about?")
+    assert result.model != MODEL_NAME and summary not in calls
+    ncm_step = next(step for step in result.trace if step.id == "ncm")
+    assert reason in ncm_step.detail
+
+
+def test_summary_check_accepts_a_faithful_summary() -> None:
+    from cgso_rag.core.ncm import summary_problem
+
+    passages = "This project presents a web-based object detection system using React, Flask, and YOLO."
+    assert summary_problem("A web-based system detects objects using YOLO.", passages, 0.8) is None
 
 
 async def test_unchecked_ncm_summary_is_never_shown(components) -> None:

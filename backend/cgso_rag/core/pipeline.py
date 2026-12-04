@@ -23,7 +23,7 @@ from cgso_rag.core import qcc
 from cgso_rag.core.gate import decide
 from cgso_rag.core.generation import LLM, GenerationRequest, is_refusal
 from cgso_rag.core.ncm import MODEL_NAME as NCM_MODEL
-from cgso_rag.core.ncm import NCMClient, NCMError, wants_summary
+from cgso_rag.core.ncm import NCMClient, NCMError, summary_problem, wants_summary
 from cgso_rag.core.retrieval import HybridRetriever, RetrievalResult
 from cgso_rag.core.rsi_jev import RouterClient
 from cgso_rag.core.tso import ThresholdOptimizer
@@ -192,8 +192,18 @@ class Pipeline:
         if not summary.text:
             step("ncm", "NCM summary", f"empty draft in {summary.seconds:.1f} s · Reader answers")
             return None
+        problem = summary_problem(summary.text, text, self.config.ncm.min_grounded_share)
+        if problem is not None:
+            step(
+                "ncm",
+                "NCM summary",
+                f"coarse-to-fine draft in {summary.seconds:.1f} s · rejected: {problem} · Reader writes the summary",
+            )
+            notes.append(f'NCM draft rejected ({problem}): "{summary.text[:160]}"')
+            return None
         check = await self.router.verify_claim(summary.text, sources)
-        accepted = check.checked and check.supported
+        # Stricter than ordinary claims: NCM was trained on news and writes fluent guesses.
+        accepted = check.checked and check.score >= self.config.ncm.accept_threshold
         verdict = "supported" if accepted else ("not checked" if not check.checked else "not supported")
         step(
             "ncm",

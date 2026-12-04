@@ -28,3 +28,4 @@ data/devsets/
 *.log
 dist/
 tools/
+data/uploads-backup/

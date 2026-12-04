@@ -38,6 +38,44 @@ def wants_summary(question: str) -> bool:
     return bool(_SUMMARY_REQUEST.search(question))
 
 
+_WORD = re.compile(r"[a-z0-9]+(?:[-'][a-z0-9]+)*")
+_STOP = frozenset(
+    "a an the of and or to in on for is are was were be been by with as at from that this it its "
+    "which who what when where how why their they he she his her them these those has have had "
+    "not but into than then there also can will would may".split()
+)
+
+
+def _stem(word: str) -> str:
+    for suffix in ("ing", "ies", "ied", "es", "ed", "s", "e", "y"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            return word[: -len(suffix)]
+    return word
+
+
+def _content_stems(text: str) -> list[str]:
+    return [_stem(w) for w in _WORD.findall(text.lower()) if w not in _STOP and len(w) > 2]
+
+
+def summary_problem(summary: str, passages: str, min_grounded_share: float) -> str | None:
+    """Why an NCM summary is unusable before it reaches RSI-Jev, or None if it looks sound.
+
+    Catches the two ways the XSum checkpoint fails on non-news text: degenerate repetition
+    ("identify and identified image images") and words the passages never use.
+    """
+    stems = _content_stems(summary)
+    if not stems:
+        return "no content words"
+    for i, stem in enumerate(stems):
+        if stem in stems[i + 1 : i + 3]:
+            return "repeats itself"
+    source = set(_content_stems(passages))
+    share = sum(stem in source for stem in stems) / len(stems)
+    if share < min_grounded_share:
+        return f"only {share:.0%} of its words are in the passages"
+    return None
+
+
 @dataclass(slots=True)
 class NCMSummary:
     text: str

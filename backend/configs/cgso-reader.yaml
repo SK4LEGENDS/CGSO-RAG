@@ -82,6 +82,8 @@ ncm:
   python_path: .venv-ncm/Scripts/python.exe
   server_script: scripts/ncm_server.py
   min_document_chars: 600
+  accept_threshold: 0.8     # RSI-Jev score an NCM summary needs (claims elsewhere need 0.5)
+  min_grounded_share: 0.8   # share of its content words that must appear in the passages
 sanitize:
   tiny_font_pt: 6.0
   semantic_min_similarity: 0.02
