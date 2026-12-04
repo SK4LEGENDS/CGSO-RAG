@@ -22,6 +22,8 @@ from cgso_rag.core import confidence as cce
 from cgso_rag.core import qcc
 from cgso_rag.core.gate import decide
 from cgso_rag.core.generation import LLM, GenerationRequest, is_refusal
+from cgso_rag.core.ncm import MODEL_NAME as NCM_MODEL
+from cgso_rag.core.ncm import NCMClient, NCMError, wants_summary
 from cgso_rag.core.retrieval import HybridRetriever, RetrievalResult
 from cgso_rag.core.rsi_jev import RouterClient
 from cgso_rag.core.tso import ThresholdOptimizer
@@ -157,13 +159,52 @@ class Pipeline:
         llm: LLM,
         router: RouterClient,
         tso: ThresholdOptimizer,
+        ncm: NCMClient | None = None,
     ) -> None:
         self.config = config
         self.retriever = retriever
         self.llm = llm
         self.router = router
         self.tso = tso
+        self.ncm = ncm
         self.embedder = retriever.embedder
+
+    async def _ncm_draft(
+        self, sources: list[Source], emit, step, notes: list[str]  # noqa: ANN001
+    ) -> tuple[str, ClaimCheck] | None:
+        """An NCM summary of the passages, returned only if RSI-Jev finds it supported.
+
+        NCM's XSum checkpoint was trained on BBC news and can invent facts elsewhere, so an
+        unverified or unsupported summary is never shown: the caller lets the Reader answer.
+        """
+        assert self.ncm is not None
+        text = "\n".join(source.snippet for source in sources)
+        if len(text) < self.config.ncm.min_document_chars:
+            step("ncm", "NCM skipped", f"{len(text)} characters is too little text for NCM · Reader answers")
+            return None
+        await emit("ncm", {"passages": len(sources)})
+        try:
+            summary = await self.ncm.summarise(text)
+        except NCMError as error:
+            notes.append(f"NCM unavailable ({error}); the Reader answers")
+            step("ncm", "NCM unavailable", "Reader answers")
+            return None
+        if not summary.text:
+            step("ncm", "NCM summary", f"empty draft in {summary.seconds:.1f} s · Reader answers")
+            return None
+        check = await self.router.verify_claim(summary.text, sources)
+        accepted = check.checked and check.supported
+        verdict = "supported" if accepted else ("not checked" if not check.checked else "not supported")
+        step(
+            "ncm",
+            "NCM summary",
+            f"coarse-to-fine draft in {summary.seconds:.1f} s · RSI-Jev: {verdict} ({check.score:.2f})"
+            + ("" if accepted else " · Reader writes the summary"),
+        )
+        if accepted:
+            return summary.text, check
+        notes.append(f'NCM draft rejected by RSI-Jev ({verdict}, {check.score:.2f}): "{summary.text[:160]}"')
+        return None
 
     async def _check_claims(self, claims: list[str], sources: list[Source]) -> list[ClaimCheck]:
         """All claims in one router call when the router supports it, else one call each."""
@@ -281,6 +322,10 @@ class Pipeline:
         truncated = False
         unverified = False
         iteration = 0
+        answered_by = getattr(self.llm, "model", self.llm.name)
+        summary_request = wants_summary(question)
+        if summary_request and self.ncm is not None:
+            should_retrieve = True  # an overview needs the document's text
 
         while iteration < 6:
             iteration += 1
@@ -318,6 +363,30 @@ class Pipeline:
 
             sources: list[Source] = retrieval.sources if retrieval else []
             dense_scores = retrieval.dense_scores if retrieval else []
+
+            # ------------------------------------------------------------- NCM
+            # Overview questions get a fast coarse-to-fine NCM summary first. It is shown
+            # only if RSI-Jev verifies it against the passages; otherwise the Reader answers.
+            if iteration == 1 and summary_request and self.ncm is not None and sources:
+                verified = await self._ncm_draft(sources, emit, step, notes)
+                if verified is not None:
+                    answer, check = verified
+                    answered_by = NCM_MODEL
+                    final_action = "accept"
+                    actions.append("accept")
+                    confidence_value = round(check.score, 4)
+                    signals = Signals(
+                        ets=0.5,
+                        scs=0.5,
+                        rsg=round(retrieval.rsg, 4) if retrieval else 0.0,
+                        grounding=round(check.score, 4),
+                    )
+                    scs_skipped, scs_measured = True, False
+                    groundedness_text = cce.groundedness_label(signals.grounding)
+                    claims = [check]
+                    step("gate", "Gate decision", f"ACCEPT · NCM summary verified by RSI-Jev ({check.score:.2f})")
+                    await emit("gate", {"action": "accept", "source": "ncm-verified"})
+                    break
 
             # ------------------------------------------------------------ draft
             if not budget.can_call_llm():
@@ -437,7 +506,11 @@ class Pipeline:
             step(
                 "score",
                 "Confidence estimated",
-                f"ETS {signals.ets:.2f} · SCS {signals.scs:.2f} · RSG {signals.rsg:.2f} → C {confidence_value:.2f}"
+                (
+                    f"TC {signals.ets:.2f} · SCS {signals.scs:.2f} · RSG {signals.rsg:.2f} → C {confidence_value:.2f}"
+                    if scs_measured
+                    else f"TC {signals.ets:.2f} · GRD {signals.grounding:.2f} · RSG {signals.rsg:.2f} → C {confidence_value:.2f}"
+                )
                 + (" · SCS skipped" if scs_skipped else ""),
             )
             await emit(
@@ -590,7 +663,7 @@ class Pipeline:
                 tokens=budget.tokens,
                 latency_ms=budget.elapsed_ms(),
             ),
-            model=getattr(self.llm, "model", self.llm.name),
+            model=answered_by,
             actions=actions,
             claims=claims,
             notes=notes,

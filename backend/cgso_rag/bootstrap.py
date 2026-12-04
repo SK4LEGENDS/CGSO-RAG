@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from cgso_rag.config import AppConfig
 from cgso_rag.core.generation import LLM, build_llm
+from cgso_rag.core.ncm import NCMClient, build_ncm
 from cgso_rag.core.pipeline import Pipeline
 from cgso_rag.core.retrieval import HybridRetriever
 from cgso_rag.core.rsi_jev import RouterClient, build_router
@@ -23,6 +24,7 @@ class Components:
     llm: LLM
     router: RouterClient
     pipeline: Pipeline
+    ncm: NCMClient | None = None
 
 
 def build_components(config: AppConfig) -> Components:
@@ -32,7 +34,8 @@ def build_components(config: AppConfig) -> Components:
     tso = ThresholdOptimizer(store, config.thresholds)
     llm = build_llm(config.generation)
     router = build_router(config.router)
-    pipeline = Pipeline(config=config, retriever=retriever, llm=llm, router=router, tso=tso)
+    ncm = build_ncm(config.ncm, config.resolve)
+    pipeline = Pipeline(config=config, retriever=retriever, llm=llm, router=router, tso=tso, ncm=ncm)
     return Components(
         config=config,
         retriever=retriever,
@@ -41,4 +44,5 @@ def build_components(config: AppConfig) -> Components:
         llm=llm,
         router=router,
         pipeline=pipeline,
+        ncm=ncm,
     )

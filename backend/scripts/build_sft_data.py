@@ -3,6 +3,7 @@
 Sources (any subset):
   --squad   SQuAD v2 JSON (train-v2.0.json)        answerable + unanswerable, one citation
   --hotpot  HotpotQA distractor JSON               multi-hop, two citations
+  --dolly   databricks-dolly-15k JSONL             longer answers (summaries, explanations), not capped by --limit
   --own     JSONL {"id","question","answers"}      the project corpus, passages from the live retriever
   --summaries  JSONL {"key","summary"} from NCM    optional compressed passages (see sft.apply_compression)
 
@@ -29,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cgso_rag.training.sft import (  # noqa: E402
     PASSAGES_PER_EXAMPLE,
     apply_compression,
+    from_dolly,
     from_hotpotqa,
     from_squad_v2,
     split_of,
@@ -90,6 +92,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--squad", type=Path)
     parser.add_argument("--hotpot", type=Path)
+    parser.add_argument("--dolly", type=Path)
     parser.add_argument("--own", type=Path)
     parser.add_argument("--summaries", type=Path)
     parser.add_argument("--limit", type=int, default=None, help="answerable examples per source")
@@ -98,8 +101,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--out", type=Path, default=Path("data/sft"))
     args = parser.parse_args()
-    if not (args.squad or args.hotpot or args.own):
-        parser.error("give at least one of --squad, --hotpot, --own")
+    if not (args.squad or args.hotpot or args.dolly or args.own):
+        parser.error("give at least one of --squad, --hotpot, --dolly, --own")
 
     rng = random.Random(args.seed)
     records: list[dict] = []
@@ -109,6 +112,9 @@ def main() -> None:
     if args.hotpot:
         rows = json.loads(args.hotpot.read_text(encoding="utf-8"))
         records += cap(list(from_hotpotqa(rows, args.seed)), args.limit, 0.0, rng)
+    if args.dolly:
+        rows = [json.loads(line) for line in args.dolly.read_text(encoding="utf-8").splitlines() if line.strip()]
+        records += cap(list(from_dolly(rows, args.seed)), None, 0.15, rng)
     if args.own:
         # Own-corpus refusals are real retrieval misses: keep all of them.
         records += own_records(args.own, PASSAGES_PER_EXAMPLE)

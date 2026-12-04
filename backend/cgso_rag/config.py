@@ -148,11 +148,23 @@ class RouterConfig(BaseModel):
 
 
 class NCMConfig(BaseModel):
-    """NCM is the offline XSum arm only. It is never imported by the serving path."""
+    """NCM (Next-Concept Modeling) summaries: the offline XSum arm, and optionally live.
+
+    With `live` on, overview questions ("what is this document about?") get a fast NCM
+    draft that RSI-Jev must verify before it is shown; otherwise the Reader answers. NCM
+    runs in its own process and environment (`scripts/ncm_server.py`, `.venv-ncm`), which
+    the API starts itself.
+    """
 
     checkpoint_dir: str = "data/ncm/artifacts/xsum"
     config_path: str = "vendor/ncm/config/eval/xsum.yaml"
     prefix_len: int = 512
+    live: bool = False
+    base_url: str = "http://127.0.0.1:8090"
+    python_path: str | None = ".venv-ncm/Scripts/python.exe"  # None: use a server that is already running
+    server_script: str = "scripts/ncm_server.py"
+    timeout_s: float = 30.0
+    min_document_chars: int = 600  # NCM was trained on full news articles; short text gives nothing
 
 
 class StorageConfig(BaseModel):

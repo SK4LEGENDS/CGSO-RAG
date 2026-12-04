@@ -1,8 +1,8 @@
 """Zip what the Kaggle notebook needs into one file to upload as a Kaggle Dataset.
 
 The repo has no git remote, so Kaggle cannot clone it. This bundles the package code,
-the data builder, the training script and the own-corpus SFT files (no weights, no
-uploads, no secrets).
+the data builder, the training script and the own-corpus SFT files and the round-1 LoRA adapter
+(no base weights, no uploads, no secrets).
 
 Usage (from backend/):
     python training/pack_for_kaggle.py            # -> dist/cgso-kaggle.zip
@@ -24,6 +24,9 @@ INCLUDE = [
     "scripts/build_sft_data.py",
     "training/train_reader.py",
     "data/sft",
+    # Round-1 adapter, so round 2 continues from it (`--init-adapter`), ~44 MB.
+    "models/cgso-reader/cgso-reader-2b-lora/adapter_model.safetensors",
+    "models/cgso-reader/cgso-reader-2b-lora/adapter_config.json",
 ]
 SKIP_PARTS = {"__pycache__", ".env"}
 

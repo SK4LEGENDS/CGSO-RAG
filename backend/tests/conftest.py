@@ -18,6 +18,7 @@ def config(tmp_path: Path) -> AppConfig:
     # Tests must never load the 7B model or the RSI-Jev weights, even when .env selects them.
     config.generation.provider = "mock"
     config.router.provider = "mock"
+    config.ncm.live = False  # tests use a fake NCM client, never the real server
     config.budgets.deadline_ms = 15000
     config.storage.lancedb_path = str(tmp_path / "lancedb")
     config.retrieval.corpus_path = str(BACKEND_ROOT / "data" / "corpus" / "corpus.jsonl")

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 QueryClass = Literal["simple", "factoid", "multi-hop", "open-ended"]
 Action = Literal["accept", "re-retrieve", "verify", "regenerate"]
-Stage = Literal["classify", "retrieve", "draft", "score", "gate", "verify", "regenerate"]
+Stage = Literal["classify", "retrieve", "ncm", "draft", "score", "gate", "verify", "regenerate"]
 
 
 class Document(BaseModel):

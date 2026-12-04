@@ -68,6 +68,79 @@ Outputs in `/kaggle/working/cgso-reader/`:
 
 Download the GGUF files and `report.json` from the notebook's Output tab into `backend/models/cgso-reader/`.
 
+## Round 2: longer answers
+
+Round 1 taught only short quoted spans, so "What is this document about?" got a three-word reply.
+Round 2 continues from the round-1 adapter on Dolly-15k (closed QA, extraction, summaries; answers of
+one to several sentences, each sentence cited) mixed with a replay of round-1 data, so short fact
+answers stay crisp. Pack again (`python training/pack_for_kaggle.py`; the zip now carries the adapter)
+and upload it as a **new version** of the `cgso-code` dataset. Cells 1–2 stay the same; then:
+
+```python
+# Cell 3: data (round 2)
+%cd /kaggle/working
+!wget -q -O train-v2.0.json https://rajpurkar.github.io/SQuAD-explorer/dataset/train-v2.0.json
+!wget -q -O dolly.jsonl https://huggingface.co/datasets/databricks/databricks-dolly-15k/resolve/main/databricks-dolly-15k.jsonl
+import json
+from datasets import load_dataset
+rows = load_dataset("hotpotqa/hotpot_qa", "distractor", split="train[:20000]")
+json.dump([{"_id": r["id"], "question": r["question"], "answer": r["answer"],
+            "context": list(zip(r["context"]["title"], r["context"]["sentences"])),
+            "supporting_facts": list(zip(r["supporting_facts"]["title"], r["supporting_facts"]["sent_id"]))}
+           for r in rows], open("hotpot.json", "w"))
+!python -m scripts.build_sft_data --squad train-v2.0.json --hotpot hotpot.json --dolly dolly.jsonl --limit 1500 --out data/sft/public
+!cat data/sft/own/train.jsonl data/sft/public/train.jsonl > data/sft/train.jsonl
+!cat data/sft/own/val.jsonl data/sft/public/val.jsonl > data/sft/val.jsonl
+!wc -l data/sft/train.jsonl data/sft/val.jsonl
+```
+
+```python
+# Cell 4: smoke test, ~6 min. Must print "continued from ... LoRA tensors loaded".
+!python training/train_reader.py --smoke --init-adapter models/cgso-reader/cgso-reader-2b-lora --lr 1e-4
+```
+
+```python
+# Cell 5: full run, ~1.5 h + ~15 min export
+!python training/train_reader.py --init-adapter models/cgso-reader/cgso-reader-2b-lora --lr 1e-4 --out /kaggle/working/cgso-reader-r2
+```
+
+```python
+# Cell 6: keep only the three files (they land in the version's Output → final/)
+import shutil, pathlib
+src = pathlib.Path("/kaggle/working/cgso-reader-r2")
+gguf = src / "cgso-reader-2b-Q4_K_M.gguf"
+if not gguf.exists():
+    raise SystemExit(f"No model at {gguf}: training (cell 5) did not finish.")
+out = pathlib.Path("/kaggle/working/final"); out.mkdir(exist_ok=True)
+for f in [gguf, src / "report.json", *src.glob("*.zip")]:
+    shutil.copy2(f, out / f.name)
+shutil.rmtree(src)
+```
+
+Run it as **Save Version → Save & Run All (Commit)**, not cell by cell: an idle interactive
+session is reset after training and `/kaggle/working` is wiped with it. A committed version keeps
+its output. Download `final/cgso-reader-2b-Q4_K_M.gguf`, `report.json` and `cgso-reader-2b-lora.zip`
+into `models/cgso-reader/` (keep the previous round in `models/cgso-reader-r1/`).
+`report.json` adds `long_word_f1` (word overlap with the reference on long answers) next to
+`answer_match` (short answers only).
+
+Round-2 results (2026-12-04, 6,860 examples, 41 min on a T4, continued from round 1). Kaggle val
+(200): answer match 0.71, long-answer word F1 0.51, refusal accuracy 0.955, citation match 0.875.
+Held-out, same 600 questions as round 1, one Vulkan server at a time:
+
+| | Round 1 | Round 2 |
+|---|---|---|
+| HotpotQA answer match | 0.69 | 0.66 |
+| HotpotQA citation precision | 0.97 | 0.98 |
+| SQuAD answer match (answerable) | 0.69 | 0.67 |
+| SQuAD answerable, not refused | 0.96 | 0.90 |
+| SQuAD unanswerable, refused | 0.78 | 0.79 |
+| Median latency | 0.26 s | 0.27 s |
+
+Round 2 now writes cited multi-sentence summaries ("What is this document about?", "main points"),
+at the cost of slightly more cautious short answers. The summaries lean on the first passage.
+Never run two `llama-server`s on the iGPU at once: the output degrades to `GGGG…`.
+
 ## 4. On this machine: run it
 
 Unzip the official llama.cpp Windows build (github.com/ggml-org/llama.cpp releases,

@@ -97,3 +97,59 @@ def test_split_is_deterministic() -> None:
     assert split_of("squad-a1") == split_of("squad-a1")
     shares = sum(split_of(f"id-{i}") == "val" for i in range(4000)) / 4000
     assert 0.03 < shares < 0.07
+
+
+DOLLY_ROWS = [
+    {"category": "summarization", "instruction": "Summarize the history of the town.",
+     "context": "Velmuri was founded in 1820 by traders. It grew around the railway station built in 1902. "
+                "Today it is known for solar farming.",
+     "response": "Velmuri began as a trading town in 1820. It is now known for solar farming."},
+    {"category": "closed_qa", "instruction": "When was the station built?",
+     "context": "The railway station was built in 1902 and rebuilt in 1990.", "response": "1902"},
+    {"category": "brainstorming", "instruction": "Ideas?", "context": "", "response": "Many."},
+]
+
+
+def test_dolly_answers_cite_every_sentence() -> None:
+    from cgso_rag.training.sft import from_dolly
+
+    records = list(from_dolly(DOLLY_ROWS, 3, refusal_share=0.0, generic_share=0.0))
+    assert [r["question"] for r in records] == ["Summarize the history of the town.", "When was the station built?"]
+    summary = to_messages(records[0])["messages"][-1]["content"]
+    gold = records[0]["cited"][0] + 1
+    assert summary == f"Velmuri began as a trading town in 1820 [{gold}]. It is now known for solar farming [{gold}]."
+    assert len(records[0]["passages"]) == 2  # own context + one passage from another row
+
+
+def test_dolly_refusals_and_generic_questions() -> None:
+    from cgso_rag.training.sft import GENERIC_SUMMARY_QUESTIONS, REFUSAL, from_dolly
+
+    records = list(from_dolly(DOLLY_ROWS, 3, refusal_share=1.0, generic_share=1.0))
+    summary, refusal = records
+    assert summary["question"] in GENERIC_SUMMARY_QUESTIONS
+    assert summary["cited"] == [0] and len(summary["passages"]) == 1  # only its own document
+    assert refusal["cited"] == [] and to_messages(refusal)["messages"][-1]["content"] == REFUSAL
+    assert all("1902" not in p["text"] for p in refusal["passages"])
+
+
+def test_chunk_text_keeps_whole_sentences() -> None:
+    from cgso_rag.training.sft import chunk_text
+
+    text = " ".join(f"Sentence number {i} is here." for i in range(60))
+    chunks = chunk_text(text, limit=200)
+    assert all(len(c) <= 200 and c.endswith(".") for c in chunks)
+    assert " ".join(chunks) == text
+
+
+def test_lists_keep_their_lines_and_numbers_are_not_sentences() -> None:
+    from cgso_rag.training.sft import cite_sentences
+
+    passages = ["Coffee came from Ethiopia. It reached Yemen in the 15th century.", "Brazil leads coffee production."]
+    bullets = "* Coffee came from Ethiopia\n*   It reached Yemen in the 15th century.\n* Brazil leads production"
+    assert cite_sentences(bullets, passages, [0, 1]) == (
+        "* Coffee came from Ethiopia [1].\n* It reached Yemen in the 15th century [1].\n* Brazil leads production [2]."
+    )
+    inline = "1. Coffee came from Ethiopia. 2. Brazil leads coffee production."
+    assert cite_sentences(inline, passages, [0, 1]) == (
+        "1. Coffee came from Ethiopia [1]. 2. Brazil leads coffee production [2]."
+    )

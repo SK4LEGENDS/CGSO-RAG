@@ -21,6 +21,7 @@ models/
 data/uploads/
 data/images/
 data/sft/
+data/devsets/
 
 .env
 

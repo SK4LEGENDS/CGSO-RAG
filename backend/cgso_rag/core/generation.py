@@ -29,6 +29,7 @@ from typing import Literal, Protocol
 
 import httpx
 
+from cgso_rag.core.local_server import LocalServer
 from cgso_rag.core.types import Generation, Source
 
 Mode = Literal["draft", "variant", "rewrite", "repair"]
@@ -501,6 +502,36 @@ class LocalChatLLM:
 MistralLLM = LocalChatLLM  # the class serves any local chat model; the name stays for old imports
 
 
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+
+
+def drop_repeated_sentences(text: str) -> str:
+    """Cut a looping answer at the point where a sentence comes back a second time.
+
+    Each line is checked on its own, so a list keeps its structure. A sentence that has
+    already appeared (citations ignored) is dropped, and the answer stops at the first
+    sentence seen twice before: past that point the model is repeating, not answering.
+    """
+    seen: dict[str, int] = {}
+    out_lines = []
+    for line in text.splitlines():
+        kept = []
+        for sentence in _SENTENCE_BREAK.split(line.strip()):
+            key = re.sub(r"\s*\[\d+\]", "", sentence).strip(" .!?").lower()
+            if not key:
+                continue
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] == 1:
+                kept.append(sentence)
+            elif seen[key] >= 3:
+                if kept:
+                    out_lines.append(" ".join(kept))
+                return "\n".join(out_lines)
+        if kept:
+            out_lines.append(" ".join(kept))
+    return "\n".join(out_lines)
+
+
 def _logprobs_of(choice: dict) -> list[float]:
     content = (choice.get("logprobs") or {}).get("content") or []
     return [float(item["logprob"]) for item in content if "logprob" in item]
@@ -545,16 +576,16 @@ class LlamaCppLLM:
         self.transport = transport
         self.name = model_path.stem if model_path else "llama.cpp"
         self.model = self.name
-        self._process = None
-        self._start_lock = threading.Lock()
+        self._server = LocalServer(
+            name="llama-server",
+            base_url=self.base_url,
+            command=self.server_command() if server_path else None,
+            log_path=Path(server_path).parent / "llama-server.log" if server_path else None,
+            startup_timeout_s=startup_timeout_s,
+            error=GenerationError,
+        )
 
     # ----------------------------------------------------------------- server
-
-    def _healthy(self) -> bool:
-        try:
-            return httpx.get(f"{self.base_url}/health", timeout=1.0).status_code == 200
-        except httpx.HTTPError:
-            return False
 
     def server_command(self) -> list[str]:
         from urllib.parse import urlparse
@@ -572,30 +603,11 @@ class LlamaCppLLM:
 
     def warm_up(self) -> None:
         """Make sure a server answers (starting one if configured), then load the weights."""
-        import atexit
-        import subprocess
-        import time as _time
-
-        with self._start_lock:
-            if self._healthy():
-                return
-            if self.server_path is None:
-                raise GenerationError(f"no llama-server answering at {self.base_url}")
+        if self.server_path is not None and not self._server.healthy():
             for path, what in ((self.server_path, "llama-server"), (self.model_path, "GGUF model")):
                 if path is None or not Path(path).exists():
                     raise GenerationError(f"{what} not found: {path}; see training/README.md")
-            if self._process is None or self._process.poll() is not None:
-                log = open(Path(self.server_path).parent / "llama-server.log", "ab")  # noqa: SIM115
-                self._process = subprocess.Popen(self.server_command(), stdout=log, stderr=subprocess.STDOUT)
-                atexit.register(self._process.terminate)
-            deadline = _time.monotonic() + self.startup_timeout_s
-            while _time.monotonic() < deadline:
-                if self._process.poll() is not None:
-                    raise GenerationError("llama-server exited during startup; see llama-server.log")
-                if self._healthy():  # /health is 503 until the model is loaded
-                    return
-                _time.sleep(0.5)
-            raise GenerationError("llama-server did not become ready in time")
+        self._server.ensure_running()
 
     # --------------------------------------------------------------- generate
 
@@ -619,13 +631,17 @@ class LlamaCppLLM:
             "top_logprobs": 1,
             "chat_template_kwargs": {"enable_thinking": False},
             "stream": stream,
+            # No repetition penalty (DRY, repeat_penalty): llama.cpp counts the prompt too, so
+            # it punishes copying from the passages, which is the Reader's job. It cut
+            # "0.40 times ETS plus 0.35 times SCS ..." short. Loops are removed afterwards by
+            # `drop_repeated_sentences`, which looks at the answer only.
         }
         if sample:
             body.update(top_p=0.95, seed=request.variant)
         return body
 
     def _generation(self, text: str, logprobs: list[float], request: GenerationRequest) -> Generation:
-        text = text.strip()
+        text = drop_repeated_sentences(text.strip())
         if not text:
             raise GenerationError("llama-server returned an empty completion")
         return Generation(

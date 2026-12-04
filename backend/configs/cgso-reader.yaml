@@ -3,6 +3,7 @@
 # The API starts tools/llama.cpp/vulkan/llama-server.exe itself (Radeon iGPU via Vulkan,
 # ~0.3 s per answer; set llamacpp_gpu_layers: 0 or the cpu/ build for CPU only, ~1 s).
 # Drafts are cheap, so this profile keeps self-consistency (3 samples) and one regeneration.
+# NCM runs live: overview questions get an NCM summary that RSI-Jev must verify first.
 # RSI-Jev still makes the gate decision.
 qcc:
   rare_entity_force_retrieval: true
@@ -49,7 +50,7 @@ generation:
   provider: llamacpp
   model: cgso-reader-2b
   temperature: 0.0
-  max_tokens: 64
+  max_tokens: 320  # round-2 Reader writes summaries; short answers still stop on their own
   mistral_sample_temperature: 0.7
   llamacpp_base_url: http://127.0.0.1:8089
   llamacpp_model_path: models/cgso-reader/cgso-reader-2b-Q4_K_M.gguf
@@ -76,6 +77,11 @@ ncm:
   checkpoint_dir: data/ncm/artifacts/xsum
   config_path: vendor/ncm/config/eval/xsum.yaml
   prefix_len: 512
+  live: true            # NCM drafts overview summaries; RSI-Jev must verify them
+  base_url: http://127.0.0.1:8090
+  python_path: .venv-ncm/Scripts/python.exe
+  server_script: scripts/ncm_server.py
+  min_document_chars: 600
 sanitize:
   tiny_font_pt: 6.0
   semantic_min_similarity: 0.02

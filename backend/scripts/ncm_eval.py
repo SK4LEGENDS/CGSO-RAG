@@ -39,75 +39,38 @@ def load_rows(path: Path, limit: int) -> list[dict]:
     return rows
 
 
-def load_generator(checkpoint_dir: Path, config_path: Path):  # noqa: ANN201
-    import torch
-    from omegaconf import OmegaConf
-    from transformers import AutoTokenizer
+def load_official(directory: Path, limit: int, summariser) -> list[dict]:  # noqa: ANN001
+    """The official test files hold plain lists of token ids and strings (no pickled objects)."""
+    import pickle
 
-    ncm_root = ROOT / "vendor" / "ncm"
-    sys.path.insert(0, str(ncm_root))
-    from models.next_concept import NextConceptTransformer  # type: ignore
-    from tokenization.vqvae_tokenizer import VQVAETokenizer  # type: ignore
-
-    config = OmegaConf.load(config_path)
-    config.tokenizer.vqvae.checkpoint_path = str(checkpoint_dir / config.checkpoints.tokenizer)
-    tokenizer = VQVAETokenizer.from_config(config.tokenizer)
-    tokenizer.vqvae = tokenizer.vqvae.eval()
-
-    generator = NextConceptTransformer(vqvae_local=tokenizer.vqvae, config=config.model)
-    state = torch.load(checkpoint_dir / config.checkpoints.generator, map_location="cpu", weights_only=False)
-    generator.load_state_dict(state["model"], strict=True)
-    generator.eval()
-
-    text_tokenizer = AutoTokenizer.from_pretrained(str(config.tokenizer.pre_tokenizer.model_id))
-    return config, tokenizer, generator, text_tokenizer
-
-
-def summarise(document: str, parts, prefix_len: int) -> str:  # noqa: ANN001
-    import torch
-
-    config, tokenizer, generator, text_tokenizer = parts
-    ids = text_tokenizer(document)["input_ids"][:prefix_len]
-    pad_id = tokenizer.pre_tokenizer.pad_token_id
-    ids = (ids + [pad_id] * prefix_len)[:prefix_len]
-    prefix = torch.tensor([ids], dtype=torch.long)
-    with torch.no_grad():
-        codes = generator.generate(
-            None,
-            prefix,
-            temperature=1.0,
-            top_k=1,
-            top_p=0.0,
-            cfg_scale=0.0,
-            cfg_null_eos=tokenizer.pre_tokenizer.eos_token_id,
-        )
-        _, levels = tokenizer.vqvae.vq.idx_to_zhats(codes, return_zlevels=True)
-        token_ids = tokenizer.vqvae.decoder(levels[-1]).argmax(-1).tolist()
-    special = {tokenizer.pre_tokenizer.eos_token_id, tokenizer.pre_tokenizer.pad_token_id}
-    return tokenizer.pre_tokenizer.decode(
-        [token for token in token_ids[0] if token not in special], skip_special_tokens=True
-    ).strip()
+    passages = pickle.loads((directory / "passages.pickle").read_bytes())[:limit]
+    references = pickle.loads((directory / "reference_summaries.pickle").read_bytes())[:limit]
+    prefix, pad = summariser.prefix_len, summariser.pad
+    decode = summariser.source_tokenizer.decode
+    return [
+        {"document": decode([t for t in ids[:prefix] if t != pad]), "summary": ref}
+        for ids, ref in zip(passages, references, strict=True)
+    ]
 
 
 def main() -> None:
     from rouge_score import rouge_scorer
 
-    from cgso_rag.config import load_config
+    from cgso_rag.ncm_runtime import DEFAULT_CHECKPOINT, NCMSummariser
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--data", required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--official", type=Path, help="folder with passages.pickle and reference_summaries.pickle")
+    source.add_argument("--data", type=Path, help="JSONL with document and summary fields")
+    parser.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     parser.add_argument("--limit", type=int, default=50)
     parser.add_argument("--out", type=Path, default=ROOT / "data" / "results" / "ncm_xsum.jsonl")
     args = parser.parse_args()
+    if not (args.checkpoint / "generator.pt").exists():
+        raise SystemExit(f"NCM checkpoint missing in {args.checkpoint}")
 
-    config = load_config()
-    checkpoint_dir = config.resolve(config.ncm.checkpoint_dir)
-    config_path = config.resolve(config.ncm.config_path)
-    if not (checkpoint_dir / "generator.pt").exists():
-        raise SystemExit(f"NCM checkpoint missing in {checkpoint_dir}")
-
-    rows = load_rows(args.data, args.limit)
-    parts = load_generator(checkpoint_dir, config_path)
+    summariser = NCMSummariser(args.checkpoint)
+    rows = load_official(args.official, args.limit, summariser) if args.official else load_rows(args.data, args.limit)
     scorer = rouge_scorer.RougeScorer(["rouge1", "rouge2", "rougeL"], use_stemmer=True)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -115,7 +78,7 @@ def main() -> None:
     started = time.perf_counter()
     with args.out.open("w", encoding="utf-8") as handle:
         for index, row in enumerate(rows, start=1):
-            prediction = summarise(row["document"], parts, config.ncm.prefix_len)
+            prediction = summariser.summarise(row["document"]).text
             scores = scorer.score(row["summary"], prediction)
             record = {
                 "index": index,

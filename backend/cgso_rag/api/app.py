@@ -31,6 +31,16 @@ def _warm_up(app: FastAPI) -> None:
     except Exception as error:  # noqa: BLE001 - reported in /health, the API keeps serving
         app.state.warm_status = f"failed: {error}"
         logger.exception("model warm-up failed")
+        return
+    ncm = getattr(app.state, "ncm", None)
+    if ncm is None:
+        return
+    try:
+        # NCM is optional: if its server cannot start, overview questions go to the Reader.
+        ncm.warm_up()
+        logger.info("NCM summary server ready")
+    except Exception:  # noqa: BLE001
+        logger.exception("NCM unavailable; overview questions will use the Reader")
 
 
 def create_app(config: AppConfig | None = None) -> FastAPI:
@@ -52,9 +62,10 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         app.state.llm = components.llm
         app.state.router = components.router
         app.state.pipeline = components.pipeline
+        app.state.ncm = components.ncm
         app.state.embedder = components.retriever.embedder
         app.state.warm_status = "idle"
-        if hasattr(components.llm, "warm_up") or hasattr(components.router, "warm_up"):
+        if hasattr(components.llm, "warm_up") or hasattr(components.router, "warm_up") or components.ncm:
             app.state.warm_status = "loading"
             threading.Thread(target=_warm_up, args=(app,), daemon=True).start()
 

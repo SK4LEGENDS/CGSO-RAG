@@ -102,3 +102,19 @@ def test_build_llm_selects_llamacpp_and_resolves_paths() -> None:
     assert llm.server_path is not None and llm.server_path.is_absolute()
     command = llm.server_command()
     assert command[command.index("--port") + 1] == "8089" and "--jinja" in command
+
+
+def test_looping_answers_are_cut() -> None:
+    from cgso_rag.core.generation import drop_repeated_sentences
+
+    loop = "Joel and Ellie [2]. Ellie is a young girl [2]. " + "Ellie is Ellie [2]. " * 40 + "Ellie"
+    assert drop_repeated_sentences(loop) == "Joel and Ellie [2]. Ellie is a young girl [2]. Ellie is Ellie [2]."
+    listed = "- Coffee came from Ethiopia [1].\n- Brazil leads production [2]."
+    assert drop_repeated_sentences(listed) == listed
+    assert drop_repeated_sentences("1889 [1].") == "1889 [1]."
+
+
+def test_payload_has_no_repetition_penalty() -> None:
+    # A penalty that counts the prompt punishes copying answers out of the passages.
+    body = LlamaCppLLM(base_url="http://reader.test").payload(GenerationRequest(question="Q?", passages=_passages(1)))
+    assert not any(key.startswith(("dry_", "repeat_", "frequency_", "presence_")) for key in body)

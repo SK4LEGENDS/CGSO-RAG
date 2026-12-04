@@ -13,18 +13,24 @@ Choices that follow the Unsloth Qwen3.5 guide (unsloth.ai/docs/models/qwen3.5/fi
 Usage on Kaggle (GPU T4, internet on):
     python training/train_reader.py --smoke                 # 30 steps, proves the stack works
     python training/train_reader.py --epochs 1 --gguf q4_k_m,q5_k_m
+    # round 2: continue from the round-1 adapter on the mixed short + long data
+    python training/train_reader.py --init-adapter models/cgso-reader/cgso-reader-2b-lora --lr 1e-4
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
+import shutil
 import time
 from pathlib import Path
 
 REFUSAL = "The provided passages do not contain the answer."  # keep in sync with cgso_rag.training.sft
 CITATION = re.compile(r"\[(\d+)\]")
+LONG_WORDS = 12  # a reference longer than this is a long answer, scored by word overlap
+WORD = re.compile(r"[a-z0-9]+")
 
 
 def parse_args() -> argparse.Namespace:
@@ -42,6 +48,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch", type=int, default=2)
     parser.add_argument("--grad-accum", type=int, default=8)
     parser.add_argument("--eval-samples", type=int, default=200)
+    parser.add_argument("--init-adapter", type=Path, default=None, help="continue from a saved LoRA adapter")
     parser.add_argument("--gguf", default="q4_k_m", help="comma list: q4_k_m,q5_k_m,q8_0 (empty = skip)")
     parser.add_argument("--smoke", action="store_true", help="30 steps, 20 eval samples, no GGUF")
     args = parser.parse_args()
@@ -57,17 +64,31 @@ def render(tokenizer, messages: list[dict], *, with_answer: bool) -> str:  # noq
     )
 
 
-def score(prediction: str, reference: str) -> dict[str, bool]:
-    """Answer match, refusal correctness and citation match for one example."""
+def word_f1(prediction: str, reference: str) -> float:
+    pred, ref = WORD.findall(prediction.lower()), WORD.findall(reference.lower())
+    if not pred or not ref:
+        return 0.0
+    common = sum(min(pred.count(w), ref.count(w)) for w in set(ref))
+    if common == 0:
+        return 0.0
+    precision, recall = common / len(pred), common / len(ref)
+    return 2 * precision * recall / (precision + recall)
+
+
+def score(prediction: str, reference: str) -> dict:
+    """Answer match (short) or word F1 (long), refusal correctness and citation match for one example."""
     ref_refuse = reference.strip() == REFUSAL
     pred_refuse = REFUSAL.lower().rstrip(".") in prediction.lower()
     ref_answer = CITATION.sub("", reference).strip().rstrip(".").lower()
     pred_answer = CITATION.sub("", prediction).strip().rstrip(".").lower()
+    long = (not ref_refuse) and len(ref_answer.split()) > LONG_WORDS
     return {
         "refusal_correct": ref_refuse == pred_refuse,
-        "answer_match": (not ref_refuse) and bool(ref_answer) and ref_answer in pred_answer,
+        "answer_match": (not ref_refuse) and (not long) and bool(ref_answer) and ref_answer in pred_answer,
         "citation_match": set(CITATION.findall(reference)) == set(CITATION.findall(prediction)),
         "answerable": not ref_refuse,
+        "long": long,
+        "long_f1": word_f1(pred_answer, ref_answer) if long else None,
     }
 
 
@@ -76,23 +97,39 @@ def evaluate(model, tokenizer, rows: list[dict], limit: int) -> dict:  # noqa: A
     from unsloth import FastLanguageModel
 
     FastLanguageModel.for_inference(model)
+    rows = list(rows)
+    random.Random(0).shuffle(rows)  # val.jsonl is grouped by source; sample across all of them
     results, latencies, samples = [], [], []
+    short_samples = long_samples = 0
     for row in rows[:limit]:
         prompt = render(tokenizer, row["messages"], with_answer=False)
         inputs = tokenizer(text=prompt, return_tensors="pt").to(model.device)
         start = time.perf_counter()
         with torch.no_grad():
-            out = model.generate(**inputs, max_new_tokens=64, do_sample=False)
+            out = model.generate(**inputs, max_new_tokens=320, do_sample=False)
         latencies.append(time.perf_counter() - start)
         prediction = tokenizer.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
         reference = row["messages"][-1]["content"]
-        results.append(score(prediction, reference))
-        if len(samples) < 5:
+        result = score(prediction, reference)
+        result["source"] = row.get("meta", {}).get("source", "?")
+        results.append(result)
+        if result["long"] and long_samples < 4:
+            long_samples += 1
             samples.append({"reference": reference, "prediction": prediction})
-    answerable = [r for r in results if r["answerable"]] or [{"answer_match": False}]
+        elif not result["long"] and short_samples < 4:
+            short_samples += 1
+            samples.append({"reference": reference, "prediction": prediction})
+    short = [r for r in results if r["answerable"] and not r["long"]] or [{"answer_match": False}]
+    long = [r["long_f1"] for r in results if r["long"]]
+    by_source: dict[str, int] = {}
+    for r in results:
+        by_source[r["source"]] = by_source.get(r["source"], 0) + 1
     return {
         "n": len(results),
-        "answer_match": sum(r["answer_match"] for r in answerable) / len(answerable),
+        "by_source": by_source,
+        "answer_match": sum(r["answer_match"] for r in short) / len(short),
+        "long_answers": len(long),
+        "long_word_f1": sum(long) / len(long) if long else None,
         "refusal_accuracy": sum(r["refusal_correct"] for r in results) / max(1, len(results)),
         "citation_match": sum(r["citation_match"] for r in results) / max(1, len(results)),
         "gpu_seconds_per_answer": sum(latencies) / max(1, len(latencies)),
@@ -127,6 +164,18 @@ def main() -> None:
         random_state=3407,
         max_seq_length=args.seq_len,
     )
+    if args.init_adapter:
+        # Same rank and target modules as round 1, so the saved LoRA tensors drop straight in.
+        from peft import set_peft_model_state_dict
+        from safetensors.torch import load_file
+
+        state = load_file(str(args.init_adapter / "adapter_model.safetensors"))
+        outcome = set_peft_model_state_dict(model, state)
+        unexpected = list(getattr(outcome, "unexpected_keys", []) or [])
+        loaded = len(state) - len(unexpected)
+        print(f"continued from {args.init_adapter}: {loaded}/{len(state)} LoRA tensors loaded")
+        if loaded < len(state) * 0.95:
+            raise SystemExit(f"adapter does not match the model; first unexpected keys: {unexpected[:3]}")
 
     data = load_dataset("json", data_files={"train": str(args.train), "val": str(args.val)})
     data = data.map(lambda row: {"text": render(tokenizer, row["messages"], with_answer=True)})
@@ -173,6 +222,7 @@ def main() -> None:
     val_rows = [json.loads(line) for line in args.val.read_text(encoding="utf-8").splitlines() if line.strip()]
     report = {
         "base_model": args.model,
+        "init_adapter": str(args.init_adapter) if args.init_adapter else None,
         "name": args.name,
         "train_examples": len(data["train"]),
         "train_seconds": stats.metrics.get("train_runtime"),
@@ -185,6 +235,7 @@ def main() -> None:
     adapter_dir = args.out / f"{args.name}-lora"
     model.save_pretrained(str(adapter_dir))
     tokenizer.save_pretrained(str(adapter_dir))
+    shutil.make_archive(str(adapter_dir), "zip", str(adapter_dir))  # one file to download
     for method in [m.strip() for m in args.gguf.split(",") if m.strip()]:
         target = args.out / f"{args.name}-{method}"
         model.save_pretrained_gguf(str(target), tokenizer, quantization_method=method)
