@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Menu, PanelRight, Plus, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, Download, Keyboard, Menu, PanelRight, Plus, Printer, Search, Sparkles } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/context/auth-context";
 import {
+  DECISION_META,
   DEFAULT_THRESHOLDS,
   type ChatMessage,
   type ChatSession,
@@ -19,11 +20,14 @@ import {
   titleFromQuery,
 } from "@/lib/chat/mock-engine";
 import { getChatEngine } from "@/lib/chat/engine";
+import { adjustThresholds } from "@/lib/chat/thresholds";
 import {
   loadActiveId,
+  loadDrafts,
   loadSessions,
   loadThresholds,
   saveActiveId,
+  saveDrafts,
   saveSessions,
   saveThresholds,
 } from "@/lib/chat/storage";
@@ -33,13 +37,20 @@ import { Composer } from "@/components/chat/composer";
 import { DocumentScope } from "@/components/chat/document-scope";
 import { ConfidencePanel } from "@/components/confidence/confidence-panel";
 import { SourceDrawer } from "@/components/confidence/sources";
+import { StatusBanner } from "@/components/chat/status-banner";
+import { useToast } from "@/components/ui/toast";
+import { useApiStatus } from "@/lib/chat/use-api-status";
+import { useChatScroll } from "@/lib/chat/use-chat-scroll";
+import { Sheet } from "@/components/ui/sheet";
+import { ShortcutsDialog } from "@/components/chat/shortcuts-dialog";
+import { Menu as ActionMenu } from "@/components/ui/menu";
+import { onCommand } from "@/lib/commands";
+import { downloadMarkdown, printConversation } from "@/lib/chat/export";
 
 function newId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `id_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
-
-const clamp = (value: number) => Math.round(Math.min(0.98, Math.max(0.02, value)) * 100) / 100;
 
 /** Plain-language progress for each pipeline stage, shown while an answer is being written. */
 const STAGE_LABELS: Record<GateStage, string> = {
@@ -55,7 +66,14 @@ function scopeOf(activeId: string | null, sessions: ChatSession[], draft: string
   return session ? (session.sources ?? []) : draft;
 }
 
-export function ChatWorkspace() {
+/** True when the keystroke is going into a text field, where single-key shortcuts must not fire. */
+function isTyping(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  if (!element) return false;
+  return element.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName);
+}
+
+export function ChatWorkspace({ initialId }: { initialId?: string } = {}) {
   const { user, signOut } = useAuth();
   // The greeting depends on the clock and the signed-in name, so it is set after mount
   // to keep the server and client markup identical.
@@ -67,6 +85,11 @@ export function ChatWorkspace() {
     setGreeting(first ? `${part}, ${first}` : `${part}`);
   }, [user]);
   const engine = useMemo(() => getChatEngine(), []);
+  const apiStatus = useApiStatus();
+  const toast = useToast();
+  const { scrollRef, contentRef, onScroll, showJump, scrollToBottom } = useChatScroll();
+  // The question sent in this view; its turn is held at one viewport tall so it sits at the top.
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -86,8 +109,16 @@ export function ChatWorkspace() {
   // Scope for a chat that has no session yet; it is saved on the session at the first message.
   const [draftScope, setDraftScope] = useState<string[]>([]);
 
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Spoken to screen readers when an answer finishes.
+  const [announcement, setAnnouncement] = useState("");
+
   const abortRef = useRef<AbortController | null>(null);
-  const threadRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  // Unsent text per conversation ("new" for a chat not started yet).
+  const draftsRef = useRef<Record<string, string>>({});
+  const draftKey = activeId ?? "new";
 
   const streaming = streamingId !== null;
 
@@ -98,13 +129,43 @@ export function ChatWorkspace() {
 
     setSessions(stored);
     setThresholds(loadThresholds(user.id));
-    setActiveId(
-      storedActive && stored.some((session) => session.id === storedActive)
-        ? storedActive
-        : (stored[0]?.id ?? null),
-    );
+    draftsRef.current = loadDrafts(user.id);
+
+    const exists = (id: string | null | undefined) => Boolean(id && stored.some((session) => session.id === id));
+    let nextActive: string | null;
+    const wantsNew = new URLSearchParams(window.location.search).has("new");
+    if (wantsNew) nextActive = null;
+    else if (initialId && exists(initialId)) nextActive = initialId;
+    else if (exists(storedActive)) nextActive = storedActive;
+    else nextActive = stored[0]?.id ?? null;
+    if (initialId && !exists(initialId)) {
+      toast({
+        title: "Conversation not found",
+        description: "It may have been deleted, or it was saved in a different browser.",
+        tone: "info",
+      });
+    }
+    setActiveId(nextActive);
+    setQuery(draftsRef.current[nextActive ?? "new"] ?? "");
     setHydrated(true);
+    // Only on sign-in: the URL id is read once, then the workspace owns the URL.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  // Keep the address bar on /chat/<id> so a conversation can be bookmarked or shared on this device.
+  useEffect(() => {
+    if (!hydrated) return;
+    const path = activeId ? `/chat/${activeId}` : "/chat";
+    if (window.location.pathname + window.location.search !== path) window.history.replaceState(null, "", path);
+  }, [activeId, hydrated]);
+
+  // Save unsent text as it is typed.
+  useEffect(() => {
+    if (!hydrated || !user) return;
+    draftsRef.current = { ...draftsRef.current, [draftKey]: query };
+    const timer = window.setTimeout(() => saveDrafts(user.id, draftsRef.current), 300);
+    return () => window.clearTimeout(timer);
+  }, [query, draftKey, hydrated, user]);
 
   useEffect(() => {
     if (hydrated && user) saveSessions(user.id, sessions);
@@ -125,22 +186,10 @@ export function ChatWorkspace() {
 
   const meta = activeSession ? lastAssistantMeta(activeSession.messages) : undefined;
 
-  useEffect(() => {
-    const element = threadRef.current;
-    if (!element) return;
-    element.scrollTop = element.scrollHeight;
-  }, [activeSession?.messages, streaming]);
-
-  useEffect(() => {
-    if (!sidebarOpen && !panelSheet) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setSidebarOpen(false);
-      setPanelSheet(false);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [sidebarOpen, panelSheet]);
+  // Opening a conversation, or sending into one, lands at the bottom of the thread.
+  useLayoutEffect(() => {
+    scrollToBottom();
+  }, [activeId, pinnedId, hydrated, scrollToBottom]);
 
   const send = useCallback(
     async (raw: string) => {
@@ -195,8 +244,11 @@ export function ChatWorkspace() {
                 : session,
             ),
       );
+      draftsRef.current = { ...draftsRef.current, [activeId ?? "new"]: "" };
       setActiveId(sessionId);
+      setPinnedId(userId);
       setQuery("");
+      setAnnouncement("");
       setStreamingId(assistantId);
       setStage(null);
       setLiveTrace([]);
@@ -237,6 +289,9 @@ export function ChatWorkspace() {
         });
 
         updateAssistant((message) => ({ ...message, status: "complete", meta: result }));
+        setAnnouncement(
+          `Answer ready. Gate decision: ${DECISION_META[result.decision].label}, confidence ${result.confidence.toFixed(2)}.`,
+        );
         setSessions((previous) =>
           previous.map((session) =>
             session.id === sessionId
@@ -286,10 +341,37 @@ export function ChatWorkspace() {
     void send(lastUser.content);
   }, [activeSession, send, streaming]);
 
+  const selectSession = useCallback((id: string) => {
+    setActiveId(id);
+    setQuery(draftsRef.current[id] ?? "");
+    setPinnedId(null);
+    setSidebarOpen(false);
+  }, []);
+
+  const renameSession = useCallback(
+    (id: string, title: string) => {
+      setSessions((previous) => previous.map((session) => (session.id === id ? { ...session, title } : session)));
+      toast({ title: "Conversation renamed", description: title });
+    },
+    [toast],
+  );
+
+  const togglePin = useCallback(
+    (id: string) => {
+      const session = sessions.find((item) => item.id === id);
+      setSessions((previous) =>
+        previous.map((item) => (item.id === id ? { ...item, pinned: !item.pinned } : item)),
+      );
+      toast({ title: session?.pinned ? "Unpinned" : "Pinned to the top", tone: "info" });
+    },
+    [sessions, toast],
+  );
+
   const startNewChat = useCallback(() => {
     abortRef.current?.abort();
     setActiveId(null);
-    setQuery("");
+    setPinnedId(null);
+    setQuery(draftsRef.current.new ?? "");
     setLiveTrace([]);
     setStage(null);
     setSidebarOpen(false);
@@ -302,25 +384,20 @@ export function ChatWorkspace() {
         const isStreamingHere = session?.messages.some((message) => message.id === streamingId);
         if (isStreamingHere) abortRef.current?.abort();
       }
+      const removed = sessions.find((session) => session.id === id);
       const next = sessions.filter((session) => session.id !== id);
       setSessions(next);
-      if (activeId === id) setActiveId(next[0]?.id ?? null);
+      if (activeId === id) {
+        setActiveId(next[0]?.id ?? null);
+        setPinnedId(null);
+      }
+      toast({ title: "Conversation deleted", description: removed?.title });
     },
-    [activeId, sessions, streamingId],
+    [activeId, sessions, streamingId, toast],
   );
 
   const updateThreshold = useCallback((key: keyof Thresholds, value: number) => {
-    setThresholds((previous) => {
-      const next = { ...previous, [key]: value };
-      if (key === "high") next.mid = clamp(Math.min(next.mid, value - 0.05));
-      if (key === "mid") {
-        next.low = clamp(Math.min(next.low, value - 0.05));
-        next.high = clamp(Math.max(next.high, value + 0.05));
-      }
-      if (key === "low") next.mid = clamp(Math.max(next.mid, value + 0.05));
-      next.low = clamp(Math.min(next.low, next.mid - 0.05));
-      return next;
-    });
+    setThresholds((previous) => adjustThresholds(previous, key, value));
   }, []);
 
   const handleSignOut = useCallback(async () => {
@@ -328,6 +405,69 @@ export function ChatWorkspace() {
     await signOut();
     window.location.assign("/");
   }, [signOut]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      // A modal (sheet, dialog, source drawer) owns the keyboard while it is open.
+      if (document.querySelector('[aria-modal="true"]')) return;
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+
+      if (mod && event.shiftKey && key === "o") {
+        event.preventDefault();
+        startNewChat();
+        window.setTimeout(() => composerRef.current?.focus(), 0);
+      } else if (mod && key === ".") {
+        event.preventDefault();
+        if (window.matchMedia("(min-width: 1280px)").matches) setPanelOpen((open) => !open);
+        else setPanelSheet((open) => !open);
+      } else if (event.key === "Escape" && streaming) {
+        event.preventDefault();
+        stop();
+      } else if (!mod && !event.altKey && !isTyping(event.target)) {
+        if (event.key === "/") {
+          event.preventDefault();
+          composerRef.current?.focus();
+        } else if (event.key === "?") {
+          event.preventDefault();
+          setShortcutsOpen(true);
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [startNewChat, stop, streaming]);
+
+  const exportActive = useCallback(
+    (format: "markdown" | "pdf") => {
+      if (!activeSession || activeSession.messages.length === 0) {
+        toast({ title: "Nothing to export yet", description: "Open a conversation with at least one answer.", tone: "info" });
+        return;
+      }
+      if (format === "markdown") {
+        downloadMarkdown(activeSession);
+        toast({ title: "Conversation exported", description: "Saved as a Markdown file." });
+      } else if (!printConversation(activeSession)) {
+        toast({ title: "The print window was blocked", description: "Allow pop-ups for this site and try again.", tone: "error" });
+      }
+    },
+    [activeSession, toast],
+  );
+
+  useEffect(
+    () =>
+      onCommand((command) => {
+        if (command.type === "new-chat") startNewChat();
+        else if (command.type === "open-chat") {
+          if (sessions.some((session) => session.id === command.id)) selectSession(command.id);
+        } else if (command.type === "toggle-panel") {
+          if (window.matchMedia("(min-width: 1280px)").matches) setPanelOpen((open) => !open);
+          else setPanelSheet((open) => !open);
+        } else if (command.type === "shortcuts") setShortcutsOpen(true);
+        else if (command.type === "export") exportActive(command.format);
+      }),
+    [exportActive, selectSession, sessions, startNewChat],
+  );
 
   const submitFeedback = useCallback(
     async (message: ChatMessage, correct: boolean) => {
@@ -337,21 +477,51 @@ export function ChatWorkspace() {
       if (!engine.feedback || !message.meta?.traceId) return;
       try {
         await engine.feedback(message.meta.traceId, correct);
+        toast({
+          title: "Thanks, feedback recorded",
+          description: "The gate uses it to tune its thresholds for this kind of question.",
+        });
       } catch {
-        // Keep the local state; the next feedback attempt will retry.
+        toast({ title: "Feedback not sent", description: "The API could not be reached.", tone: "error" });
       }
     },
-    [engine, feedback],
+    [engine, feedback, toast],
   );
 
   const messages = activeSession?.messages ?? [];
   const lastAssistantId = [...messages].reverse().find((message) => message.role === "assistant")?.id;
 
+  // Messages before the pinned question, and the pinned turn itself.
+  const turns = useMemo(() => {
+    const index = pinnedId ? messages.findIndex((message) => message.id === pinnedId) : -1;
+    return index === -1
+      ? { before: messages, pinned: [] as ChatMessage[] }
+      : { before: messages.slice(0, index), pinned: messages.slice(index) };
+  }, [messages, pinnedId]);
+
+  const renderMessage = (message: ChatMessage) => (
+    <MessageBubble
+      key={message.id}
+      message={message}
+      progress={message.id === streamingId ? STAGE_LABELS[stage ?? "classify"] : undefined}
+      canRegenerate={
+        !streaming && message.id === lastAssistantId && message.status !== "streaming"
+      }
+      onRegenerate={regenerate}
+      onFeedback={(correct) => void submitFeedback(message, correct)}
+      onOpenSource={setDrawerSource}
+      feedback={feedback[message.id] ?? null}
+    />
+  );
+
   const panelProps = {
     meta,
     thresholds,
     onThresholdsChange: updateThreshold,
-    onResetThresholds: () => setThresholds(DEFAULT_THRESHOLDS),
+    onResetThresholds: () => {
+      setThresholds(DEFAULT_THRESHOLDS);
+      toast({ title: "Thresholds reset to defaults", tone: "info" });
+    },
     trace: liveTrace,
     running: streaming,
     activeStage: stage,
@@ -365,47 +535,36 @@ export function ChatWorkspace() {
           sessions={sessions}
           activeId={activeId}
           user={user}
-          onSelect={(id) => {
-            setActiveId(id);
-            setSidebarOpen(false);
-          }}
+          searchRef={searchRef}
+          onSelect={selectSession}
           onNew={startNewChat}
+          onRename={renameSession}
+          onTogglePin={togglePin}
           onDelete={removeSession}
           onSignOut={handleSignOut}
         />
       </aside>
 
-      {sidebarOpen ? (
-        <div className="fixed inset-0 z-[70] lg:hidden">
-          <button
-            type="button"
-            aria-label="Close conversations"
-            tabIndex={-1}
-            onClick={() => setSidebarOpen(false)}
-            className="absolute inset-0 cursor-default bg-navy/35 backdrop-blur-[2px]"
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Conversations"
-            className="absolute left-0 top-0 h-full w-[min(19rem,85vw)] bg-cream-deep shadow-[24px_0_60px_-30px_rgba(20,33,61,0.6)]"
-          >
-            <SessionSidebar
-              sessions={sessions}
-              activeId={activeId}
-              user={user}
-              onSelect={(id) => {
-                setActiveId(id);
-                setSidebarOpen(false);
-              }}
-              onNew={startNewChat}
-              onDelete={removeSession}
-              onSignOut={handleSignOut}
-              onClose={() => setSidebarOpen(false)}
-            />
-          </div>
-        </div>
-      ) : null}
+      <Sheet
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        label="Conversations"
+        side="left"
+        className="bg-cream-deep lg:hidden"
+      >
+        <SessionSidebar
+          sessions={sessions}
+          activeId={activeId}
+          user={user}
+          onSelect={selectSession}
+          onNew={startNewChat}
+          onRename={renameSession}
+          onTogglePin={togglePin}
+          onDelete={removeSession}
+          onSignOut={handleSignOut}
+          onClose={() => setSidebarOpen(false)}
+        />
+      </Sheet>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-[60px] shrink-0 items-center gap-2 border-b border-bone/80 px-3 sm:px-5">
@@ -422,7 +581,7 @@ export function ChatWorkspace() {
             <p className="truncate text-sm font-medium text-navy">
               {activeSession?.title ?? "New conversation"}
             </p>
-            <p className="truncate text-[10px] text-ink-muted">
+            <p className="truncate text-[11px] text-ink-muted">
               Confidence-gated pipeline · {engine.label}
             </p>
           </div>
@@ -434,6 +593,37 @@ export function ChatWorkspace() {
             className="flex size-9 items-center justify-center rounded-lg text-navy/70 transition-colors hover:bg-navy/[0.06] hover:text-navy lg:hidden"
           >
             <Plus aria-hidden="true" className="size-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("pluto:palette"))}
+            aria-label="Search and commands"
+            aria-keyshortcuts="Control+K Meta+K"
+            className="flex size-9 items-center justify-center rounded-lg text-navy/70 transition-colors hover:bg-navy/[0.06] hover:text-navy"
+          >
+            <Search aria-hidden="true" className="size-5" />
+          </button>
+
+          {activeSession && activeSession.messages.length > 0 ? (
+            <ActionMenu
+              label="Conversation actions"
+              triggerClassName="size-9 rounded-lg text-navy/70"
+              items={[
+                { label: "Export as Markdown", icon: Download, onSelect: () => exportActive("markdown") },
+                { label: "Print or save as PDF", icon: Printer, onSelect: () => exportActive("pdf") },
+              ]}
+            />
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            aria-label="Keyboard shortcuts"
+            aria-keyshortcuts="Shift+?"
+            className="hidden size-9 items-center justify-center rounded-lg text-navy/70 transition-colors hover:bg-navy/[0.06] hover:text-navy sm:flex"
+          >
+            <Keyboard aria-hidden="true" className="size-5" />
           </button>
 
           <button
@@ -461,73 +651,72 @@ export function ChatWorkspace() {
           </button>
         </header>
 
-        <div ref={threadRef} className="flex-1 overflow-y-auto">
-          {messages.length === 0 ? (
-            <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center px-5 py-10 text-center">
-              <span className="animate-pop-in flex size-12 items-center justify-center rounded-2xl bg-navy text-cream shadow-[var(--shadow-lift)]">
-                <Sparkles aria-hidden="true" className="size-5 text-coral" />
-              </span>
-              <h1 className="animate-fade-up mt-6 font-display text-4xl font-semibold tracking-tight text-navy sm:text-[2.6rem]">
-                {greeting}
-              </h1>
-              <p className="animate-fade-up mt-3 max-w-md text-[15px] leading-relaxed text-navy/60" style={{ animationDelay: "80ms" }}>
-                Ask anything, or add a document and ask about it. Every answer shows how confident the
-                pipeline is and which passages it used.
-              </p>
+        <StatusBanner status={apiStatus} />
 
-              <div className="mt-9 grid w-full gap-2.5 sm:grid-cols-2">
-                {SUGGESTED_PROMPTS.map((prompt, index) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    onClick={() => void send(prompt)}
-                    className="animate-fade-up group rounded-2xl border border-bone/80 bg-surface px-4 py-3.5 text-left text-[13px] leading-snug text-navy/75 shadow-[0_1px_0_rgba(20,33,61,0.03)] transition-all duration-200 hover:-translate-y-0.5 hover:border-coral/50 hover:text-navy hover:shadow-[var(--shadow-lift)]"
-                    style={{ animationDelay: `${160 + index * 70}ms` }}
-                  >
-                    <span className="flex items-center justify-between gap-3">
-                      {prompt}
-                      <span aria-hidden="true" className="text-coral opacity-0 transition-opacity group-hover:opacity-100">→</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
+        <div className="relative min-h-0 flex-1">
+          <div
+            ref={scrollRef}
+            onScroll={onScroll}
+            tabIndex={-1}
+            className="scroll-region h-full overflow-x-hidden outline-none [container-type:size]"
+          >
+            <div ref={contentRef}>
+              {!hydrated ? (
+                <ThreadSkeleton />
+              ) : messages.length === 0 ? (
+                <div className="mx-auto flex min-h-[100cqh] max-w-2xl flex-col items-center justify-center px-5 py-10 text-center">
+                  <span className="animate-pop-in flex size-12 items-center justify-center rounded-2xl bg-navy text-cream shadow-[var(--shadow-lift)]">
+                    <Sparkles aria-hidden="true" className="size-5 text-coral" />
+                  </span>
+                  <h1 className="animate-fade-up mt-6 font-display text-4xl font-semibold tracking-tight text-navy sm:text-[2.6rem]">
+                    {greeting}
+                  </h1>
+                  <p className="animate-fade-up mt-3 max-w-md text-[15px] leading-relaxed text-navy/70" style={{ animationDelay: "80ms" }}>
+                    Ask anything, or add a document and ask about it. Every answer shows how confident the
+                    pipeline is and which passages it used.
+                  </p>
+
+                  <div className="mt-9 grid w-full gap-2.5 sm:grid-cols-2">
+                    {SUGGESTED_PROMPTS.map((prompt, index) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => void send(prompt)}
+                        className="animate-fade-up group rounded-2xl border border-bone/80 bg-surface px-4 py-3.5 text-left text-sm leading-snug text-navy/80 shadow-[0_1px_0_rgba(20,33,61,0.03)] transition-all duration-200 hover:-translate-y-0.5 hover:border-coral/50 hover:text-navy hover:shadow-[var(--shadow-lift)]"
+                        style={{ animationDelay: `${160 + index * 70}ms` }}
+                      >
+                        <span className="flex items-center justify-between gap-3">
+                          {prompt}
+                          <span aria-hidden="true" className="text-coral opacity-0 transition-opacity group-hover:opacity-100">→</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6">
+                  {turns.before.map(renderMessage)}
+                  {turns.pinned.length > 0 ? (
+                    <div className="space-y-6" style={{ minHeight: "calc(100cqh - 48px)" }}>
+                      {turns.pinned.map(renderMessage)}
+                    </div>
+                  ) : null}
+                </div>
+              )}
             </div>
-          ) : (
-            <div className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6">
-              {messages.map((message) => (
-                <MessageBubble
-                  key={message.id}
-                  message={message}
-                  progress={message.id === streamingId ? STAGE_LABELS[stage ?? "classify"] : undefined}
-                  canRegenerate={
-                    !streaming && message.id === lastAssistantId && message.status === "complete"
-                  }
-                  onRegenerate={regenerate}
-                  onFeedback={(correct) => void submitFeedback(message, correct)}
-                  feedback={feedback[message.id] ?? null}
-                />
-              ))}
-            </div>
-          )}
+          </div>
+
+          {showJump && messages.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => scrollToBottom(true)}
+              className="animate-pop-in absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-bone bg-surface px-3.5 py-2 text-xs font-medium text-navy shadow-[var(--shadow-lift)] transition-colors hover:border-navy/25"
+            >
+              <ArrowDown aria-hidden="true" className="size-3.5" />
+              {streaming ? "Follow the answer" : "Jump to latest"}
+            </button>
+          ) : null}
         </div>
-
-        {engine.id === "remote" ? (
-          <DocumentScope
-            selected={scopeOf(activeId, sessions, draftScope)}
-            disabled={streaming}
-            onChange={(next) => {
-              if (activeId && sessions.some((session) => session.id === activeId)) {
-                setSessions((previous) =>
-                  previous.map((session) =>
-                    session.id === activeId ? { ...session, sources: next } : session,
-                  ),
-                );
-              } else {
-                setDraftScope(next);
-              }
-            }}
-          />
-        ) : null}
 
         <Composer
           value={query}
@@ -535,7 +724,34 @@ export function ChatWorkspace() {
           onSubmit={() => void send(query)}
           onStop={stop}
           running={streaming}
+          inputRef={composerRef}
           modeLabel={engine.id === "remote" ? "FastAPI backend" : "in-browser mock pipeline"}
+          disabledReason={
+            apiStatus.state === "offline"
+              ? "The Pluto API is offline. Start the backend to ask questions."
+              : apiStatus.state === "failed"
+                ? "The model failed to load, so questions cannot be answered."
+                : undefined
+          }
+          toolbar={
+            engine.id === "remote" ? (
+              <DocumentScope
+                selected={scopeOf(activeId, sessions, draftScope)}
+                disabled={streaming}
+                onChange={(next) => {
+                  if (activeId && sessions.some((session) => session.id === activeId)) {
+                    setSessions((previous) =>
+                      previous.map((session) =>
+                        session.id === activeId ? { ...session, sources: next } : session,
+                      ),
+                    );
+                  } else {
+                    setDraftScope(next);
+                  }
+                }}
+              />
+            ) : null
+          }
         />
       </div>
 
@@ -545,27 +761,41 @@ export function ChatWorkspace() {
         </div>
       ) : null}
 
-      {panelSheet ? (
-        <div className="fixed inset-0 z-[70] xl:hidden">
-          <button
-            type="button"
-            aria-label="Close confidence panel"
-            tabIndex={-1}
-            onClick={() => setPanelSheet(false)}
-            className="absolute inset-0 cursor-default bg-navy/35 backdrop-blur-[2px]"
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Evidence and confidence"
-            className="absolute right-0 top-0 h-full w-[min(24rem,92vw)] shadow-[-24px_0_60px_-30px_rgba(20,33,61,0.6)]"
-          >
-            <ConfidencePanel {...panelProps} onClose={() => setPanelSheet(false)} />
-          </div>
-        </div>
-      ) : null}
+      <Sheet
+        open={panelSheet}
+        onClose={() => setPanelSheet(false)}
+        label="Evidence and confidence"
+        side="panel"
+        className="xl:hidden"
+      >
+        <ConfidencePanel {...panelProps} onClose={() => setPanelSheet(false)} />
+      </Sheet>
+
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <p role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
 
       <SourceDrawer source={drawerSource} onClose={() => setDrawerSource(null)} />
+    </div>
+  );
+}
+
+/** Placeholder bubbles while the saved conversations load. */
+function ThreadSkeleton() {
+  return (
+    <div aria-hidden="true" className="mx-auto max-w-3xl animate-pulse space-y-6 px-4 py-6 sm:px-6">
+      <div className="ml-auto h-10 w-2/5 rounded-2xl bg-navy/[0.07]" />
+      <div className="flex gap-3">
+        <div className="size-7 rounded-lg bg-navy/[0.08]" />
+        <div className="flex-1 space-y-2.5 rounded-2xl border border-bone/70 bg-surface/70 p-4">
+          <div className="h-3 w-11/12 rounded bg-navy/[0.07]" />
+          <div className="h-3 w-4/5 rounded bg-navy/[0.07]" />
+          <div className="h-3 w-3/5 rounded bg-navy/[0.07]" />
+        </div>
+      </div>
+      <div className="ml-auto h-10 w-1/3 rounded-2xl bg-navy/[0.07]" />
     </div>
   );
 }

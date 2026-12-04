@@ -13,10 +13,13 @@
   --color-coral-deep: #e85545;
   --color-coral-soft: #ffe4de;
   --color-ink-muted: #5a6478;
+  /* Text on coral stays dark in both themes. */
+  --color-on-coral: #14213d;
 
   /* Decision-gate bands */
   --color-accept: #2e7d5b;
   --color-verify: #c9842a;
+  --color-retrieve: #3d5afe;
   --color-danger: #c0392b;
 
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -35,6 +38,82 @@
   --animate-reveal: reveal 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
   --animate-pop-in: pop-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
   --animate-fade-up: fade-up 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-fade-in: fade-in 0.2s ease-out both;
+  --animate-slide-in-left: slide-in-left 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-slide-in-right: slide-in-right 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-slide-in-up: slide-in-up 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes slide-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes slide-in-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes slide-in-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+/*
+ * Dark theme for the app screens. The landing and sign-in pages were designed for the light
+ * palette (navy panels, pastel band colours on navy), so their layouts pin data-theme="light".
+ */
+[data-theme="dark"] {
+  /* "navy" is the ink colour and "cream" the page, so the two swap roles in the dark. */
+  --color-navy: #e9e4d8;
+  --color-navy-deep: #f6f2ea;
+  --color-navy-soft: #cfc8b8;
+  --color-cream: #0e1626;
+  --color-cream-deep: #0a111e;
+  --color-surface: #152036;
+  --color-bone: #2a3650;
+  --color-coral: #ff6b5b;
+  --color-coral-deep: #ff8a7d;
+  --color-coral-soft: #3b2226;
+  --color-ink-muted: #9aa4b8;
+  --color-accept: #4cc38a;
+  --color-verify: #e0a84e;
+  --color-danger: #f06a5b;
+  --color-retrieve: #8197ff;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --color-navy: #14213d;
+  --color-navy-deep: #0d1728;
+  --color-navy-soft: #25324c;
+  --color-cream: #f4ede0;
+  --color-cream-deep: #ece2d0;
+  --color-surface: #fffdf8;
+  --color-bone: #e3d9c6;
+  --color-coral: #ff6b5b;
+  --color-coral-deep: #e85545;
+  --color-coral-soft: #ffe4de;
+  --color-ink-muted: #5a6478;
+  --color-accept: #2e7d5b;
+  --color-verify: #c9842a;
+  --color-danger: #c0392b;
+  --color-retrieve: #3d5afe;
+  color-scheme: light;
+}
+
+[data-theme="dark"] .answer-prose pre {
+  background: #070c16;
+  color: #e9e4d8;
 }
 
 @keyframes reveal {
@@ -87,7 +166,7 @@
 
   ::selection {
     background-color: var(--color-coral);
-    color: var(--color-navy);
+    color: var(--color-on-coral);
   }
 
   :focus-visible {
@@ -133,6 +212,164 @@
     background-image: linear-gradient(100deg, #ff6b5b 0%, #ff8f5e 45%, #e85545 100%);
     background-clip: text;
     color: transparent;
+  }
+}
+
+/* Scroll regions: thin brand scrollbars, no scroll chaining into the page, no layout shift. */
+@layer utilities {
+  .scroll-region {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(20, 33, 61, 0.22) transparent;
+  }
+}
+
+/* Assistant answers rendered from markdown. */
+@layer components {
+  .answer-prose {
+    font-size: 0.9375rem;
+    line-height: 1.7;
+    color: rgba(20, 33, 61, 0.88);
+    overflow-wrap: anywhere;
+  }
+  .answer-prose > * + * {
+    margin-top: 0.75rem;
+  }
+  .answer-prose strong {
+    font-weight: 600;
+    color: var(--color-navy);
+  }
+  .answer-prose h1,
+  .answer-prose h2,
+  .answer-prose h3 {
+    font-family: var(--font-sans);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--color-navy);
+  }
+  .answer-prose h1 {
+    font-size: 1.125rem;
+  }
+  .answer-prose h2 {
+    font-size: 1.05rem;
+  }
+  .answer-prose h3 {
+    font-size: 0.975rem;
+  }
+  .answer-prose ul,
+  .answer-prose ol {
+    padding-left: 1.25rem;
+  }
+  .answer-prose ul {
+    list-style: disc;
+  }
+  .answer-prose ol {
+    list-style: decimal;
+  }
+  .answer-prose li + li {
+    margin-top: 0.3rem;
+  }
+  .answer-prose li::marker {
+    color: var(--color-coral-deep);
+  }
+  .answer-prose a:not(.cite-chip) {
+    color: var(--color-coral-deep);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .answer-prose :not(pre) > code {
+    border-radius: 0.35rem;
+    background: rgba(20, 33, 61, 0.06);
+    padding: 0.1rem 0.35rem;
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+  }
+  .answer-prose pre {
+    overflow-x: auto;
+    border-radius: 0.75rem;
+    background: var(--color-navy);
+    padding: 0.875rem 1rem;
+    color: var(--color-cream);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.6;
+  }
+  .answer-prose blockquote {
+    border-left: 2px solid var(--color-coral);
+    padding-left: 0.875rem;
+    color: rgba(20, 33, 61, 0.7);
+  }
+  .answer-prose table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+  }
+  .answer-prose th,
+  .answer-prose td {
+    border: 1px solid var(--color-bone);
+    padding: 0.4rem 0.65rem;
+    text-align: left;
+  }
+  .answer-prose th {
+    background: rgba(20, 33, 61, 0.04);
+    font-weight: 600;
+  }
+  .answer-prose hr {
+    border-color: var(--color-bone);
+  }
+
+  /* Blinking caret after the last line while the answer streams in. */
+  .answer-prose.is-streaming > :last-child:not(ul, ol, pre, table)::after,
+  .answer-prose.is-streaming > :is(ul, ol):last-child > li:last-child::after {
+    content: "";
+    display: inline-block;
+    width: 0.4rem;
+    height: 1em;
+    margin-left: 0.15rem;
+    transform: translateY(0.15em);
+    border-radius: 2px;
+    background: var(--color-coral);
+    animation: caret 1s steps(2, start) infinite;
+  }
+
+  .cite-chip {
+    display: inline-flex;
+    min-width: 1.15rem;
+    height: 1.15rem;
+    align-items: center;
+    justify-content: center;
+    margin: 0 0.1rem;
+    transform: translateY(-0.12em);
+    border-radius: 0.35rem;
+    background: rgba(255, 107, 91, 0.14);
+    padding: 0 0.3rem;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--color-coral-deep);
+    transition:
+      background-color 0.15s,
+      color 0.15s;
+  }
+  button.cite-chip:hover,
+  button.cite-chip:focus-visible {
+    background: var(--color-coral);
+    color: var(--color-on-coral);
+  }
+  .cite-chip-pending {
+    background: rgba(20, 33, 61, 0.06);
+    color: var(--color-ink-muted);
+  }
+}
+
+@keyframes caret {
+  to {
+    visibility: hidden;
   }
 }
 

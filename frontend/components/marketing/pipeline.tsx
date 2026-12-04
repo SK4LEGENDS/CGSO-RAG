@@ -19,7 +19,7 @@ const STEPS = [
     id: "M3",
     icon: Gauge,
     title: "Confidence score",
-    body: "Entropy trend, self-consistency and retrieval gap combine into one external score C — the model is never asked how sure it is.",
+    body: "Token confidence, self-consistency and retrieval gap combine into one external score C — the model is never asked how sure it is.",
   },
   {
     id: "M4",

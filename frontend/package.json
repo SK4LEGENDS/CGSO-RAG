@@ -14,6 +14,7 @@
     "smoke:auth": "node scripts/smoke-auth.mjs",
     "smoke:chat": "node scripts/smoke-chat.mjs",
     "smoke:remote": "node scripts/smoke-remote.mjs",
+    "smoke:extras": "node scripts/smoke-extras.mjs",
     "shots:auth": "node scripts/shots-auth.mjs",
     "shots:chat": "node scripts/shots-chat.mjs"
   },
@@ -25,6 +26,8 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-hook-form": "^7.91.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "tailwind-merge": "^3.7.0",
     "zod": "^4.6.7"
   },

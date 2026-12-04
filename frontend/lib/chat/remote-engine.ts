@@ -31,6 +31,11 @@ interface BackendResult {
   trace: TraceStep[];
   model?: string;
   cost: { latencyMs: number; tokens: number };
+  actions?: AssistantMeta["decision"][];
+  abstained?: boolean;
+  unverified?: boolean;
+  truncated?: boolean;
+  notes?: string[];
 }
 
 function parseEvent(block: string): SseEvent | null {
@@ -63,6 +68,7 @@ const STAGE_MAP: Record<string, GateStage> = {
   draft: "draft",
   score: "score",
   gate: "gate",
+  ncm: "draft", // NCM writes the summary draft for overview questions
 };
 
 function toMeta(result: BackendResult): AssistantMeta {
@@ -86,6 +92,11 @@ function toMeta(result: BackendResult): AssistantMeta {
       atMs: step.atMs,
     })),
     traceId: result.traceId,
+    actions: result.actions ?? [],
+    abstained: result.abstained ?? false,
+    unverified: result.unverified ?? false,
+    truncated: result.truncated ?? false,
+    notes: result.notes ?? [],
   };
 }
 

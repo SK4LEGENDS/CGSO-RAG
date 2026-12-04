@@ -23,7 +23,7 @@ const FEATURES = [
   {
     icon: Gauge,
     title: "Confidence measured from outside",
-    body: "Entropy trend, self-consistency and retrieval gap are observed from the sampling and retrieval behaviour — never by asking the model.",
+    body: "Token confidence, self-consistency and retrieval gap are observed from the sampling and retrieval behaviour — never by asking the model.",
   },
   {
     icon: ShieldCheck,

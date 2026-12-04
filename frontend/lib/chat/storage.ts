@@ -61,6 +61,34 @@ export function saveThresholds(userId: string, thresholds: Thresholds): void {
   writeJson(key("thresholds", userId), thresholds);
 }
 
+/** Unsent composer text, keyed by conversation id ("new" for a chat not started yet). */
+export function loadDrafts(userId: string): Record<string, string> {
+  const drafts = readJson<Record<string, string>>(key("drafts", userId));
+  return drafts && typeof drafts === "object" ? drafts : {};
+}
+
+export function saveDrafts(userId: string, drafts: Record<string, string>): void {
+  const kept = Object.fromEntries(Object.entries(drafts).filter(([, text]) => text.trim().length > 0));
+  writeJson(key("drafts", userId), kept);
+}
+
+/** Every conversation and setting this browser holds for the user, for export. */
+export function exportUserData(userId: string): { sessions: ChatSession[]; thresholds: Thresholds; exportedAt: string } {
+  return { sessions: loadSessions(userId), thresholds: loadThresholds(userId), exportedAt: new Date().toISOString() };
+}
+
+/** Remove the user's conversations, drafts and active-chat pointer. Thresholds are kept. */
+export function clearConversations(userId: string): void {
+  if (typeof window === "undefined") return;
+  for (const suffix of ["sessions", "drafts", "active"]) {
+    try {
+      window.localStorage.removeItem(key(suffix, userId));
+    } catch {
+      // storage blocked; nothing to clear
+    }
+  }
+}
+
 export function loadActiveId(userId: string): string | null {
   const value = readJson<string | null>(key("active", userId));
   return typeof value === "string" ? value : null;

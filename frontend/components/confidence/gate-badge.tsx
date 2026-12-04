@@ -12,7 +12,7 @@ const ICONS = {
 
 const STYLES: Record<GateDecision, string> = {
   accept: "bg-accept/12 text-accept",
-  "re-retrieve": "bg-[#3D5AFE]/10 text-[#3D5AFE]",
+  "re-retrieve": "bg-retrieve/10 text-retrieve",
   verify: "bg-verify/12 text-verify",
   regenerate: "bg-coral/15 text-coral-deep",
 };
@@ -30,7 +30,7 @@ export function GateBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold",
+        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors duration-300",
         STYLES[decision],
         className,
       )}

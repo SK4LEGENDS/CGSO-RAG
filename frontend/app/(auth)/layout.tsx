@@ -11,7 +11,7 @@ const TRACE = [
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[1.05fr_0.95fr]">
+    <div data-theme="light" className="grid min-h-dvh bg-cream text-navy lg:grid-cols-[1.05fr_0.95fr]">
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-navy p-12 text-cream lg:flex">
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 paper-grid opacity-20" />
         <div

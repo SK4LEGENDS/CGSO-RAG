@@ -2,11 +2,12 @@
 
 import { RotateCcw } from "lucide-react";
 import type { Thresholds } from "@/lib/chat/types";
+import { Term } from "@/components/ui/tooltip";
 
 const ROWS = [
-  { key: "high" as const, label: "θ_high", action: "accept", min: 0.55, max: 0.95 },
-  { key: "mid" as const, label: "θ_mid", action: "re-retrieve", min: 0.25, max: 0.85 },
-  { key: "low" as const, label: "θ_low", action: "verify", min: 0.05, max: 0.55 },
+  { key: "high" as const, label: "θ_high" as const, action: "accept", min: 0.55, max: 0.95 },
+  { key: "mid" as const, label: "θ_mid" as const, action: "re-retrieve", min: 0.25, max: 0.85 },
+  { key: "low" as const, label: "θ_low" as const, action: "verify", min: 0.05, max: 0.55 },
 ];
 
 export function ThresholdSliders({
@@ -27,7 +28,7 @@ export function ThresholdSliders({
         <button
           type="button"
           onClick={onReset}
-          className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] text-ink-muted transition-colors hover:bg-navy/[0.05] hover:text-navy"
+          className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-ink-muted transition-colors hover:bg-navy/[0.05] hover:text-navy"
         >
           <RotateCcw aria-hidden="true" className="size-3" />
           Reset
@@ -38,13 +39,12 @@ export function ThresholdSliders({
         {ROWS.map((row) => (
           <div key={row.key}>
             <div className="flex items-baseline justify-between">
-              <label
-                htmlFor={`threshold-${row.key}`}
-                className="font-mono text-[11px] text-navy/80"
-              >
-                {row.label}
-                <span className="ml-2 font-sans text-[10px] text-ink-muted">{row.action}</span>
-              </label>
+              <span className="flex items-baseline gap-2">
+                <Term term={row.label} className="font-mono text-[11px] text-navy/80" />
+                <label htmlFor={`threshold-${row.key}`} className="text-[11px] text-ink-muted">
+                  {row.action}
+                </label>
+              </span>
               <span className="font-mono text-[11px] tabular-nums text-navy">
                 {thresholds[row.key].toFixed(2)}
               </span>
@@ -63,7 +63,7 @@ export function ThresholdSliders({
         ))}
       </div>
 
-      <p className="mt-3 text-[10px] leading-relaxed text-ink-muted">
+      <p className="mt-3 text-[11px] leading-relaxed text-ink-muted">
         Applied to the next answer. The self-optimizer adjusts these per query class over time.
       </p>
     </div>

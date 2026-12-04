@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
 const SIGNALS = [
-  { label: "ETS", name: "Entropy trend", value: 0.91 },
+  { label: "TC", name: "Token confidence", value: 0.91 },
   { label: "SCS", name: "Self-consistency", value: 0.84 },
   { label: "RSG", name: "Retrieval gap", value: 0.79 },
 ];

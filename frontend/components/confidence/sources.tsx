@@ -17,7 +17,7 @@ export function SourceList({
         <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
           Sources
         </h3>
-        <span className="font-mono text-[10px] text-ink-muted/70">{sources.length}</span>
+        <span className="font-mono text-[11px] text-ink-muted">{sources.length}</span>
       </div>
       <ul className="mt-3 space-y-1.5">
         {sources.map((source, index) => (
@@ -28,17 +28,17 @@ export function SourceList({
               className="w-full rounded-xl border border-bone/80 p-2.5 text-left transition-colors hover:border-navy/25 hover:bg-cream/60"
             >
               <span className="flex items-center gap-2">
-                <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-navy/[0.06] font-mono text-[9px] text-navy/70">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-navy/[0.06] font-mono text-[11px] text-navy/70">
                   {index + 1}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-navy">
                   {source.title}
                 </span>
-                <span className="shrink-0 font-mono text-[10px] tabular-nums text-coral-deep">
+                <span className="shrink-0 font-mono text-[11px] tabular-nums text-coral-deep">
                   {source.score.toFixed(2)}
                 </span>
               </span>
-              <span className="mt-1 block truncate pl-7 text-[10px] text-ink-muted">
+              <span className="mt-1 block truncate pl-7 text-[11px] text-ink-muted">
                 {source.doc}
               </span>
             </button>
@@ -83,11 +83,11 @@ export function SourceDrawer({
         role="dialog"
         aria-modal="true"
         aria-label={source.title}
-        className="relative flex h-full w-[min(28rem,92vw)] flex-col overflow-y-auto bg-surface shadow-[-24px_0_60px_-30px_rgba(20,33,61,0.6)]"
+        className="scroll-region relative flex h-full w-[min(28rem,92vw)] flex-col bg-surface shadow-[-24px_0_60px_-30px_rgba(20,33,61,0.6)]"
       >
         <div className="flex items-start justify-between gap-4 border-b border-bone/80 p-5">
           <div className="min-w-0">
-            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-coral-deep">
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-coral-deep">
               Evidence · {source.score.toFixed(2)}
             </p>
             <h2 className="mt-1.5 text-base font-semibold leading-snug text-navy">

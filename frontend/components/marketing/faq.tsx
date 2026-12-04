@@ -13,7 +13,7 @@ const FAQS = [
   },
   {
     q: "How is confidence measured without asking the model?",
-    a: "Three external signals: how the model's token-level entropy trended while it generated, whether three sampled answers agree with each other, and how clearly the top retrieved document beat the second. They are combined into a single score C between 0 and 1.",
+    a: "Three external signals: how probable the model found the words it actually chose, whether three sampled answers agree with each other, and how clearly the top retrieved document beat the second. They are combined into a single score C between 0 and 1.",
   },
   {
     q: "What happens when an answer is wrong?",

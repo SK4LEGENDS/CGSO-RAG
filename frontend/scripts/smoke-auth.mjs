@@ -191,9 +191,8 @@ try {
   const sessionStored = await cdp.evaluate(
     'JSON.parse(localStorage.getItem("cgso.session.v2") || "null")?.user?.email === "ada@example.com"',
   );
-  const welcomeVisible = await cdp.evaluate(
-    'document.body.innerText.includes("Ada") && document.body.innerText.includes("Signed in")',
-  );
+  // The workspace greets by first name ("Good morning, Ada") once the session loads.
+  const welcomeVisible = await cdp.waitFor('/Good (morning|afternoon|evening), Ada/.test(document.body.innerText)', 8000);
 
   check("signup redirects to /chat", reachedChat === true);
   check("session persisted in storage", sessionStored === true);
@@ -221,7 +220,7 @@ try {
   check("login returns to /chat", loggedIn === true);
 
   await cdp.evaluate(helpers);
-  await cdp.evaluate('__clickText("Sign out")');
+  await cdp.evaluate(`document.querySelector('[aria-label="Sign out"]')?.click()`);
   const signedOut = await cdp.waitFor('window.location.pathname === "/"', 8000);
   await sleep(200);
   const sessionCleared = await cdp.evaluate('localStorage.getItem("cgso.session.v2") === null');

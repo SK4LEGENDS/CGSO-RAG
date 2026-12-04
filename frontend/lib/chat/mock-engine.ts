@@ -16,7 +16,7 @@ interface AnswerTemplate {
 
 const TEMPLATES: Record<string, AnswerTemplate> = {
   definition: {
-    body: "Retrieval-augmented generation pairs a language model with a document index: relevant passages are retrieved, then the answer is conditioned on them. In the 2.0 pipeline that retrieval step is conditional rather than automatic — the query is classified first, and documents are fetched only when the projected confidence needs outside evidence. The practical effect is a shorter context window, fewer irrelevant passages competing for attention, and a lower token bill for questions the model can already answer.",
+    body: "Retrieval-augmented generation pairs a language model with a document index: relevant passages are retrieved, then the answer is conditioned on them [1]. In the 2.0 pipeline that retrieval step is conditional rather than automatic — the query is classified first, and documents are fetched only when the projected confidence needs outside evidence [2]. The practical effect is a shorter context window, fewer irrelevant passages competing for attention, and a lower token bill for questions the model can already answer.",
     sources: [
       {
         title: "§2.1 — Conditional retrieval",
@@ -33,13 +33,19 @@ const TEMPLATES: Record<string, AnswerTemplate> = {
     ],
   },
   gate: {
-    body: "Confidence is estimated from three external signals rather than from the model's own report. The entropy trend tracks how uncertainty moved token by token, self-consistency checks whether independently sampled answers agree, and the retrieval similarity gap measures how clearly the top passage beat the runner-up. They combine into a single score C in [0,1], which is compared against θ_high, θ_mid and θ_low. The band that C lands in selects exactly one action: accept, re-retrieve, verify claims, or regenerate from a rewritten query.",
+    body: `Confidence is estimated from three external signals rather than from the model's own report [1]:
+
+- **Token confidence** — how probable the model found the words it chose
+- **Self-consistency** — whether independently sampled answers agree
+- **Retrieval gap** — how clearly the top passage beat the runner-up
+
+They combine into a single score C in [0,1], which is compared against θ_high, θ_mid and θ_low [2]. The band that C lands in selects exactly one action: accept, re-retrieve, verify claims, or regenerate from a rewritten query. That matters because small models sound equally sure whether they are right or wrong [3].`,
     sources: [
       {
         title: "§3 — Composite confidence estimator",
         doc: "architecture.md",
         snippet:
-          "C = w1·ETS + w2·SCS + w3·RSG, with weights tuned per query class and never read from the model's own probability statements.",
+          "C = w1·TC + w2·SCS + w3·RSG, with weights tuned per query class and never read from the model's own probability statements.",
       },
       {
         title: "§4 — Decision gate",
@@ -56,7 +62,7 @@ const TEMPLATES: Record<string, AnswerTemplate> = {
     ],
   },
   retrieval: {
-    body: "Each retrieval call costs latency and tokens, so the pipeline treats it as an intervention rather than a default. When C clears θ_high the answer returns immediately; between θ_mid and θ_high the system fetches more context and regenerates; below θ_mid it verifies specific claims, and below θ_low it rewrites the query and starts over. That is why an identical-looking answer can cost one retrieval on a factoid question and three on a multi-hop one — the gate is spending context where the score says it will help.",
+    body: "Each retrieval call costs latency and tokens, so the pipeline treats it as an intervention rather than a default [1]. When C clears θ_high the answer returns immediately; between θ_mid and θ_high the system fetches more context and regenerates; below θ_mid it verifies specific claims, and below θ_low it rewrites the query and starts over. That is why an identical-looking answer can cost one retrieval on a factoid question and three on a multi-hop one [2] — the gate is spending context where the score says it will help.",
     sources: [
       {
         title: "§5 — Cost-aware recovery",
@@ -73,7 +79,7 @@ const TEMPLATES: Record<string, AnswerTemplate> = {
     ],
   },
   models: {
-    body: "The reference configuration routes across three local Qwen3 tiers: 8B for simple and short queries, 14B for everyday questions, and 30B-A3B for multi-hop or recovered attempts. Routing follows the query class from the classifier and the gate outcome, so a hard query escalates only when the cheap tier is not confident enough. Everything runs through Ollama, which keeps the evaluation reproducible on a single workstation and keeps query text off third-party APIs.",
+    body: "The reference configuration routes across three local Qwen3 tiers: 8B for simple and short queries, 14B for everyday questions, and 30B-A3B for multi-hop or recovered attempts [2]. Routing follows the query class from the classifier and the gate outcome, so a hard query escalates only when the cheap tier is not confident enough [1]. Everything runs through Ollama, which keeps the evaluation reproducible on a single workstation and keeps query text off third-party APIs.",
     sources: [
       {
         title: "§6 — Model routing",
@@ -90,7 +96,7 @@ const TEMPLATES: Record<string, AnswerTemplate> = {
     ],
   },
   default: {
-    body: "Here is what the pipeline did for this request: it classified the query, produced a coarse answer, scored that answer against the three external signals, and routed it through the decision gate. The passages in the evidence panel are what the answer was conditioned on. If the gate chose verify or regenerate, the trace records the correction path that ran \u2014 which is the part a conventional retrieve-everything pipeline cannot show you.",
+    body: "Here is what the pipeline did for this request: it classified the query, produced a coarse answer, scored that answer against the three external signals, and routed it through the decision gate [1]. The passages in the evidence panel are what the answer was conditioned on. If the gate chose verify or regenerate, the trace records the correction path that ran \u2014 which is the part a conventional retrieve-everything pipeline cannot show you.",
     sources: [
       {
         title: "§1 — Pipeline overview",
@@ -267,7 +273,7 @@ export async function streamMockAnswer({
   await stage(
     "score",
     "Confidence estimated",
-    `ETS ${signals.ets.toFixed(2)} · SCS ${signals.scs.toFixed(2)} · RSG ${signals.rsg.toFixed(2)} → C ${confidence.toFixed(2)}`,
+    `TC ${signals.ets.toFixed(2)} · SCS ${signals.scs.toFixed(2)} · RSG ${signals.rsg.toFixed(2)} → C ${confidence.toFixed(2)}`,
     420,
   );
   await stage(
@@ -299,6 +305,9 @@ export async function streamMockAnswer({
     tokens: Math.round(text.length / 4),
     sources,
     trace,
+    actions: [decision],
+    abstained: false,
+    notes: [],
   };
 }
 

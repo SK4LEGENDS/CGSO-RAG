@@ -8,7 +8,7 @@ const base =
   "inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:pointer-events-none disabled:opacity-55";
 
 const variants: Record<Variant, string> = {
-  primary: "bg-coral text-navy shadow-[0_10px_24px_-14px_rgba(255,107,91,0.9)] hover:bg-coral-deep",
+  primary: "bg-coral text-on-coral shadow-[0_10px_24px_-14px_rgba(255,107,91,0.9)] hover:bg-coral-deep",
   secondary: "bg-navy text-cream hover:bg-navy-soft",
   outline:
     "border border-navy/20 bg-transparent text-navy hover:border-navy/40 hover:bg-navy/[0.04]",

@@ -13,6 +13,13 @@ export function PipelineTrace({
   running: boolean;
 }) {
   const completedIds = new Set(trace.map((step) => step.id));
+  // Overview questions add an NCM row (coarse-to-fine summary checked by RSI-Jev). When
+  // that summary was accepted, the Reader never drafted, so its rows are left out.
+  const rows: string[] = completedIds.has("ncm")
+    ? completedIds.has("draft")
+      ? ["classify", "ncm", "draft", "score", "gate"]
+      : ["classify", "ncm", "gate"]
+    : STAGE_ORDER;
 
   return (
     <div>
@@ -20,7 +27,7 @@ export function PipelineTrace({
         Pipeline trace
       </h3>
       <ol className="mt-3 space-y-1">
-        {STAGE_ORDER.map((stage) => {
+        {rows.map((stage) => {
           const step = trace.find((entry) => entry.id === stage);
           const done = completedIds.has(stage);
           const active = running && activeStage === stage;
@@ -49,19 +56,19 @@ export function PipelineTrace({
                   <p
                     className={[
                       "text-[11px] font-medium",
-                      done || active ? "text-navy" : "text-navy/40",
+                      done || active ? "text-navy" : "text-navy/55",
                     ].join(" ")}
                   >
                     {step?.label ?? stageLabel(stage)}
                   </p>
                   {step ? (
-                    <span className="font-mono text-[9px] tabular-nums text-ink-muted/70">
+                    <span className="font-mono text-[11px] tabular-nums text-ink-muted">
                       {step.atMs}ms
                     </span>
                   ) : null}
                 </div>
                 {step ? (
-                  <p className="mt-0.5 font-mono text-[10px] leading-relaxed text-ink-muted">
+                  <p className="mt-0.5 font-mono text-[11px] leading-relaxed text-ink-muted">
                     {step.detail}
                   </p>
                 ) : null}
@@ -74,15 +81,19 @@ export function PipelineTrace({
   );
 }
 
-function stageLabel(stage: GateStage): string {
+function stageLabel(stage: string): string {
   switch (stage) {
     case "classify":
       return "Query classified";
+    case "ncm":
+      return "NCM summary";
     case "draft":
       return "Coarse answer drafted";
     case "score":
       return "Confidence estimated";
     case "gate":
       return "Gate decision";
+    default:
+      return stage;
   }
 }

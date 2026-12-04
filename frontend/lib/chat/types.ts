@@ -49,6 +49,16 @@ export interface AssistantMeta {
   trace: TraceStep[];
   /** Present when the answer came from the FastAPI backend; enables feedback. */
   traceId?: string;
+  /** Every gate action taken, in order (e.g. re-retrieve, then accept). */
+  actions?: GateDecision[];
+  /** The pipeline declined to answer: nothing in the documents supports one. */
+  abstained?: boolean;
+  /** No claim could be confirmed against the sources; the draft is shown as is. */
+  unverified?: boolean;
+  /** The answer hit the length limit and was trimmed to a full sentence. */
+  truncated?: boolean;
+  /** Plain-language notes from the pipeline about this answer. */
+  notes?: string[];
 }
 
 export type MessageStatus = "streaming" | "complete" | "stopped" | "error";
@@ -70,6 +80,8 @@ export interface ChatSession {
   messages: ChatMessage[];
   /** Library documents this chat searches. Empty or missing means all documents. */
   sources?: string[];
+  /** Pinned conversations stay at the top of the sidebar. */
+  pinned?: boolean;
 }
 
 export type GateStage = "classify" | "draft" | "score" | "gate";
@@ -78,7 +90,7 @@ export const DEFAULT_THRESHOLDS: Thresholds = { high: 0.8, mid: 0.55, low: 0.35 
 
 export const DECISION_META: Record<
   GateDecision,
-  { label: string; tone: "accept" | "navy" | "verify" | "coral"; description: string }
+  { label: string; tone: "accept" | "retrieve" | "verify" | "coral"; description: string }
 > = {
   accept: {
     label: "Accept",
@@ -87,7 +99,7 @@ export const DECISION_META: Record<
   },
   "re-retrieve": {
     label: "Re-retrieve",
-    tone: "navy",
+    tone: "retrieve",
     description: "Right direction, thin context — more documents were fetched.",
   },
   verify: {

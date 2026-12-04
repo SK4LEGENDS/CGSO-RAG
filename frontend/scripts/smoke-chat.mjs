@@ -21,10 +21,15 @@ try {
     '[...document.querySelectorAll("button")].find((b) => b.textContent.includes("Continue with the demo account"))?.click()',
   );
   check("demo login reaches the workspace", await cdp.waitFor('location.pathname === "/chat"'));
+  // On machines where a Chrome policy force-installs an extension, that extension reloads the
+  // tab a few seconds after sign-in and would wipe an answer mid-stream. Let it settle first.
+  await cdp.waitFor('performance.getEntriesByType("navigation")[0]?.type === "reload"', 9000);
+  await cdp.waitFor('document.readyState === "complete"', 5000);
+  await sleep(800);
 
   check(
     "empty state is shown for a new workspace",
-    await cdp.evaluate('document.body.innerText.includes("What should the pipeline answer?")'),
+    await cdp.evaluate('document.body.innerText.includes("Ask anything, or add a document")'),
   );
 
   await cdp.evaluate(`
@@ -39,18 +44,21 @@ try {
 
   const answered = await cdp.waitFor('document.querySelector("[data-gate-panel]") !== null', 45000);
   check("answer streams and is scored", answered);
+  if (!answered && process.env.SMOKE_DEBUG) {
+    console.log(await cdp.evaluate(`JSON.stringify({ path: location.pathname, nav: performance.getEntriesByType("navigation")[0]?.type, status: [...document.querySelectorAll("[role=status],[role=alert]")].map((n) => n.textContent.slice(0, 80)), msgs: document.querySelectorAll("[data-message-id]").length, dialogs: document.querySelectorAll("[aria-modal]").length, bubble: document.querySelector("[data-message-id] ~ [data-message-id]")?.textContent.slice(0, 120) })`));
+  }
 
   check(
     "panel shows the three signals",
     await cdp.evaluate(
-      'document.body.innerText.includes("Entropy trend") && document.body.innerText.includes("Self-consistency") && document.body.innerText.includes("Retrieval gap")',
+      'document.body.innerText.includes("Token confidence") && document.body.innerText.includes("Self-consistency") && document.body.innerText.includes("Retrieval gap")',
     ),
   );
 
   check(
     "trace records every stage",
     await cdp.evaluate(
-      'document.body.innerText.includes("Query classified") && document.body.innerText.includes("Gate decision")',
+      '(() => { const panel = document.getElementById("evidence-panel-trace"); return Boolean(panel) && panel.textContent.includes("Query classified") && panel.textContent.includes("Gate decision"); })()',
     ),
   );
 
@@ -109,7 +117,9 @@ try {
     stored ? `high=${stored.high}` : "no record",
   );
 
-  // Opening a source drawer.
+  // Opening a source drawer from the Sources tab.
+  await cdp.evaluate('document.getElementById("evidence-tab-sources")?.click()');
+  await sleep(200);
   await cdp.evaluate(
     '[...document.querySelectorAll("button")].find((b) => b.textContent.includes("§3 — Composite confidence estimator"))?.click()',
   );
@@ -128,7 +138,7 @@ try {
   );
   check(
     "new chat clears the thread",
-    await cdp.waitFor('document.body.innerText.includes("What should the pipeline answer?")', 4000),
+    await cdp.waitFor('document.body.innerText.includes("Ask anything, or add a document")', 4000),
   );
   check(
     "previous conversation stays in the sidebar",
@@ -154,10 +164,83 @@ try {
     await cdp.waitFor('document.body.innerText.includes("Stopped by you.")', 6000),
   );
 
+  // ---------- P1: links, rename, pin, drafts, shortcuts
+  check(
+    "the address bar names the open conversation",
+    await cdp.evaluate('location.pathname.startsWith("/chat/") && location.pathname.length > "/chat/".length'),
+  );
+
+  const renamed = "Confidence notes";
+  await cdp.evaluate(`document.querySelector('[aria-label="Actions for ${sessionTitle}"]')?.click()`);
+  await sleep(150);
+  await cdp.evaluate('[...document.querySelectorAll("[role=menuitem]")].find((b) => b.textContent.trim() === "Rename")?.click()');
+  await sleep(150);
+  await cdp.evaluate(`(() => {
+    const input = document.querySelector('nav[aria-label="Conversations"] input');
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    set.call(input, ${JSON.stringify(renamed)});
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  })()`);
+  await sleep(300);
+  check(
+    "a conversation can be renamed",
+    await cdp.evaluate(`document.querySelector('nav[aria-label="Conversations"]').innerText.includes(${JSON.stringify(renamed)})`),
+  );
+
+  await cdp.evaluate(`document.querySelector('[aria-label="Actions for ${renamed}"]')?.click()`);
+  await sleep(150);
+  await cdp.evaluate('[...document.querySelectorAll("[role=menuitem]")].find((b) => b.textContent.trim() === "Pin to top")?.click()');
+  await sleep(300);
+  check(
+    "a conversation can be pinned",
+    await cdp.evaluate(`document.querySelector('nav[aria-label="Conversations"]').innerText.trim().toUpperCase().startsWith("PINNED")`),
+  );
+
+  // Unsent text survives switching away and back.
+  const activeHref = await cdp.evaluate(`document.querySelector('nav[aria-label="Conversations"] a[aria-current="page"]')?.getAttribute("href")`);
+  await cdp.evaluate(`(() => {
+    const ta = document.querySelector("#composer");
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+    set.call(ta, "half-written question");
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await sleep(400);
+  await cdp.evaluate('[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "New chat")?.click()');
+  await sleep(200);
+  await cdp.evaluate(`document.querySelector('nav[aria-label="Conversations"] a[href="${activeHref}"]')?.click()`);
+  await sleep(300);
+  check(
+    "an unsent draft is kept per conversation",
+    await cdp.evaluate('document.querySelector("#composer").value === "half-written question"'),
+  );
+  await cdp.evaluate(`(() => {
+    const ta = document.querySelector("#composer");
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+    set.call(ta, "");
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ta.blur();
+  })()`);
+
+  await cdp.evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))');
+  await sleep(200);
+  check(
+    "? opens the keyboard shortcuts",
+    await cdp.evaluate(`Boolean(document.querySelector('[role="dialog"][aria-label="Keyboard shortcuts"]'))`),
+  );
+  await cdp.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
+  await sleep(200);
+  check(
+    "Escape closes the dialog",
+    await cdp.evaluate(`!document.querySelector('[role="dialog"][aria-label="Keyboard shortcuts"]')`),
+  );
+
   // Deleting the first conversation specifically (the sidebar is sorted newest first).
   await cdp.evaluate(
-    `document.querySelector('[aria-label="Delete ${sessionTitle}"]')?.click()`,
+    `document.querySelector('[aria-label="Actions for ${renamed}"]')?.click()`,
   );
+  await sleep(150);
+  await cdp.evaluate('[...document.querySelectorAll("[role=menuitem]")].find((b) => b.textContent.trim() === "Delete")?.click()');
   await sleep(250);
   await cdp.evaluate(
     '[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Yes")?.click()',
@@ -165,7 +248,10 @@ try {
   await sleep(500);
   check(
     "delete removes the conversation",
-    !(await cdp.evaluate(`document.body.innerText.includes(${JSON.stringify(sessionTitle)})`)),
+    // Only the sidebar: the "Conversation deleted" toast names the title it removed.
+    !(await cdp.evaluate(
+      `document.querySelector('nav[aria-label="Conversations"]').innerText.includes(${JSON.stringify(renamed)})`,
+    )),
   );
 } finally {
   cdp.close();

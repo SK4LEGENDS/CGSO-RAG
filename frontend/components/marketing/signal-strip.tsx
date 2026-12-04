@@ -1,5 +1,5 @@
 const ITEMS = [
-  { label: "ETS", name: "Entropy trend", detail: "how uncertainty moved, token by token" },
+  { label: "TC", name: "Token confidence", detail: "how sure the model was of each word" },
   { label: "SCS", name: "Self-consistency", detail: "whether three samples agree" },
   { label: "RSG", name: "Retrieval gap", detail: "how clearly the top document won" },
   { label: "C", name: "Composite score", detail: "one number between 0 and 1" },
