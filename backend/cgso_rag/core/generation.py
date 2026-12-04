@@ -4,7 +4,7 @@ The pipeline talks to an `LLM` implementation, never to a vendor SDK. These ship
 
 * `MockLLM`   — deterministic extractive answers with simulated token log-probabilities.
                 It keeps the demo and the test-suite runnable with no weights and no GPU.
-* `LlamaCppLLM` — CGSO-Reader, the project's fine-tuned Reader (GGUF), on llama-server,
+* `LlamaCppLLM` — Pluto V1.0, the project's Reader fine-tuned from Qwen3.5-2B (GGUF), on llama-server,
                 with measured token log-probabilities.
 * `LocalChatLLM` — any local transformers chat model on CPU.
 * `OllamaLLM` — local Qwen3 tiers over the Ollama HTTP API.
@@ -35,7 +35,7 @@ from cgso_rag.core.types import Generation, Source
 Mode = Literal["draft", "variant", "rewrite", "repair"]
 
 
-# What CGSO-Reader says when the passages do not hold the answer (training/README.md).
+# What Pluto V1.0 says when the passages do not hold the answer (training/README.md).
 REFUSAL = "The provided passages do not contain the answer."
 
 
@@ -538,7 +538,7 @@ def _logprobs_of(choice: dict) -> list[float]:
 
 
 class LlamaCppLLM:
-    """CGSO-Reader (a GGUF file) served by llama.cpp's `llama-server`.
+    """Pluto V1.0 (a GGUF file) served by llama.cpp's `llama-server`.
 
     Speaks llama-server's OpenAI-compatible API with token log-probabilities, so the
     entropy signal is measured. The prompt is the one the Reader was fine-tuned on
@@ -563,6 +563,7 @@ class LlamaCppLLM:
         timeout_s: float = 60.0,
         startup_timeout_s: float = 120.0,
         transport: httpx.AsyncBaseTransport | None = None,  # tests
+        name: str | None = None,  # shown with each answer; defaults to the GGUF file name
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model_path = model_path
@@ -574,7 +575,7 @@ class LlamaCppLLM:
         self.timeout_s = timeout_s
         self.startup_timeout_s = startup_timeout_s
         self.transport = transport
-        self.name = model_path.stem if model_path else "llama.cpp"
+        self.name = name or (model_path.stem if model_path else "llama.cpp")
         self.model = self.name
         self._server = LocalServer(
             name="llama-server",
@@ -719,6 +720,7 @@ def build_llm(config) -> LLM:  # noqa: ANN001 - GenerationConfig
             context=config.llamacpp_context,
             max_passages=config.llamacpp_max_passages,
             sample_temperature=config.mistral_sample_temperature,
+            name=config.llamacpp_model_name,
         )
     if provider == "ollama":
         return OllamaLLM(base_url=config.ollama_base_url, model=config.model)

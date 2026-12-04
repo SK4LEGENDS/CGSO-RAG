@@ -1,6 +1,6 @@
-# Training CGSO-Reader-2B (text-only)
+# Training Pluto V1.0 (text-only)
 
-CGSO-Reader-2B is **fine-tuned from Qwen3.5-2B** (Apache-2.0) with 16-bit LoRA. It reads a question
+Pluto V1.0, the project's Reader, is **fine-tuned from Qwen3.5-2B** (Apache-2.0) with 16-bit LoRA. It reads a question
 plus three retrieved passages and returns a short cited answer (`three [1].`), or
 `The provided passages do not contain the answer.` Image input is a later phase.
 
@@ -57,16 +57,16 @@ contain an unexpected thinking block. Then:
 !python training/train_reader.py --epochs 1 --gguf q4_k_m,q5_k_m
 ```
 
-Outputs in `/kaggle/working/cgso-reader/`:
+Outputs in `/kaggle/working/pluto-v1.0/`:
 
 | File | What it is |
 |---|---|
-| `cgso-reader-2b-Q4_K_M.gguf` | The model to serve (target ~1.3–1.5 GB) |
-| `cgso-reader-2b-Q5_K_M.gguf` | Slightly larger, slightly more accurate |
-| `cgso-reader-2b-lora/` | The LoRA adapter (small; keep it, it's the trained part) |
+| `pluto-v1.0-Q4_K_M.gguf` | The model to serve (target ~1.3–1.5 GB) |
+| `pluto-v1.0-Q5_K_M.gguf` | Slightly larger, slightly more accurate |
+| `pluto-v1.0-lora/` | The LoRA adapter (small; keep it, it's the trained part) |
 | `report.json` | Loss, answer match, refusal accuracy, citation match on the val split |
 
-Download the GGUF files and `report.json` from the notebook's Output tab into `backend/models/cgso-reader/`.
+Download the GGUF files and `report.json` from the notebook's Output tab into `backend/models/pluto-v1.0/`.
 
 ## Round 2: longer answers
 
@@ -96,19 +96,19 @@ json.dump([{"_id": r["id"], "question": r["question"], "answer": r["answer"],
 
 ```python
 # Cell 4: smoke test, ~6 min. Must print "continued from ... LoRA tensors loaded".
-!python training/train_reader.py --smoke --init-adapter models/cgso-reader/cgso-reader-2b-lora --lr 1e-4
+!python training/train_reader.py --smoke --init-adapter models/pluto-v1.0/pluto-v1.0-lora --lr 1e-4
 ```
 
 ```python
 # Cell 5: full run, ~1.5 h + ~15 min export
-!python training/train_reader.py --init-adapter models/cgso-reader/cgso-reader-2b-lora --lr 1e-4 --out /kaggle/working/cgso-reader-r2
+!python training/train_reader.py --init-adapter models/pluto-v1.0/pluto-v1.0-lora --lr 1e-4 --out /kaggle/working/pluto-v1.0-r2
 ```
 
 ```python
 # Cell 6: keep only the three files (they land in the version's Output → final/)
 import shutil, pathlib
-src = pathlib.Path("/kaggle/working/cgso-reader-r2")
-gguf = src / "cgso-reader-2b-Q4_K_M.gguf"
+src = pathlib.Path("/kaggle/working/pluto-v1.0-r2")
+gguf = src / "pluto-v1.0-Q4_K_M.gguf"
 if not gguf.exists():
     raise SystemExit(f"No model at {gguf}: training (cell 5) did not finish.")
 out = pathlib.Path("/kaggle/working/final"); out.mkdir(exist_ok=True)
@@ -119,8 +119,8 @@ shutil.rmtree(src)
 
 Run it as **Save Version → Save & Run All (Commit)**, not cell by cell: an idle interactive
 session is reset after training and `/kaggle/working` is wiped with it. A committed version keeps
-its output. Download `final/cgso-reader-2b-Q4_K_M.gguf`, `report.json` and `cgso-reader-2b-lora.zip`
-into `models/cgso-reader/` (keep the previous round in `models/cgso-reader-r1/`).
+its output. Download `final/pluto-v1.0-Q4_K_M.gguf`, `report.json` and `pluto-v1.0-lora.zip`
+into `models/pluto-v1.0/` (keep the previous round in `models/pluto-v1.0-round1/`).
 `report.json` adds `long_word_f1` (word overlap with the reference on long answers) next to
 `answer_match` (short answers only).
 
@@ -141,6 +141,122 @@ Round 2 now writes cited multi-sentence summaries ("What is this document about?
 at the cost of slightly more cautious short answers. The summaries lean on the first passage.
 Never run two `llama-server`s on the iGPU at once: the output degrades to `GGGG…`.
 
+## Round 3: complete, explained answers
+
+Rounds 1–2 taught the Reader to copy the shortest matching span ("React, Flask, and YOLO [2]."),
+and prompting does not change that. Round 3 rewrites the training targets: a larger open model,
+**Qwen3.5-9B** (Apache-2.0, Q4_K_M GGUF on llama.cpp), answers each question from the same three
+passages the Reader sees, as complete, explained answers with a citation after every sentence
+(`sft.TEACHER_SYSTEM`). `sft.check_teacher_answer` keeps an answer only if it is a full sentence,
+cites only real passages including the gold one, cites every sentence, still contains the gold short
+answer (SQuAD/HotpotQA), never talks about "the passages", and at least 75% of its content words
+occur in them. Refusals stay as they are. The Reader continues from the round-2 adapter.
+
+Notebook settings: **Accelerator = GPU T4 x2** (one teacher server per GPU), Internet on, the new
+`cgso-code` version attached. Run it as **Save Version → Save & Run All (Commit)**.
+
+```python
+# Cell 1: install
+import os; os.environ["CUDA_VISIBLE_DEVICES"] = "0"   # training uses GPU 0; the teacher sets its own
+!pip install -q unsloth httpx
+!nvidia-smi --query-gpu=index,name,memory.total --format=csv
+```
+
+```python
+# Cell 2: project files
+import glob, os, shutil
+hits = glob.glob("/kaggle/input/**/build_sft_data.py", recursive=True)
+src = os.path.dirname(os.path.dirname(hits[0]))
+shutil.copytree(src, "/kaggle/working", dirs_exist_ok=True)
+%cd /kaggle/working
+assert os.path.exists("scripts/teacher_answers.py"), "old cgso-code version: attach the new one"
+assert os.path.exists("models/pluto-v1.0/pluto-v1.0-lora/adapter_model.safetensors")
+print("code OK")
+```
+
+```python
+# Cell 3: public data
+%cd /kaggle/working
+!wget -q -O train-v2.0.json https://rajpurkar.github.io/SQuAD-explorer/dataset/train-v2.0.json
+!wget -q -O dolly.jsonl https://huggingface.co/datasets/databricks/databricks-dolly-15k/resolve/main/databricks-dolly-15k.jsonl
+import json
+from datasets import load_dataset
+rows = load_dataset("hotpotqa/hotpot_qa", "distractor", split="train[:20000]")
+json.dump([{"_id": r["id"], "question": r["question"], "answer": r["answer"],
+            "context": list(zip(r["context"]["title"], r["context"]["sentences"])),
+            "supporting_facts": list(zip(r["supporting_facts"]["title"], r["supporting_facts"]["sent_id"]))}
+           for r in rows], open("hotpot.json", "w"))
+```
+
+```python
+# Cell 4: llama.cpp server with CUDA for the T4 (about 15-25 min)
+!git clone -q --depth 1 https://github.com/ggml-org/llama.cpp /tmp/llama.cpp
+!cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release > /tmp/cmake.log 2>&1
+!cmake --build /tmp/llama.cpp/build --target llama-server -j 4 > /tmp/build.log 2>&1; tail -3 /tmp/build.log
+assert os.path.exists("/tmp/llama.cpp/build/bin/llama-server"), "llama-server build failed: see /tmp/build.log"
+```
+
+```python
+# Cell 5: teacher answers (about 45-60 min on two T4s)
+import subprocess, time, httpx
+from huggingface_hub import hf_hub_download
+teacher = hf_hub_download("unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", local_dir="/tmp/teacher")
+servers = []
+for gpu, port in ((0, 8100), (1, 8101)):
+    env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(gpu)}
+    servers.append(subprocess.Popen(
+        ["/tmp/llama.cpp/build/bin/llama-server", "-m", teacher, "--port", str(port), "-ngl", "99",
+         "-c", "16384", "-np", "8", "--jinja"],
+        env=env, stdout=open(f"/tmp/teacher-{port}.log", "w"), stderr=subprocess.STDOUT))
+for port in (8100, 8101):
+    for _ in range(180):
+        try:
+            if httpx.get(f"http://127.0.0.1:{port}/health", timeout=2).status_code == 200:
+                break
+        except httpx.HTTPError:
+            pass
+        time.sleep(5)
+    else:
+        raise SystemExit(f"teacher on port {port} did not start: see /tmp/teacher-{port}.log")
+!python -m scripts.teacher_answers --squad train-v2.0.json --hotpot hotpot.json --dolly dolly.jsonl --server http://127.0.0.1:8100 --server http://127.0.0.1:8101 --out data/sft/teacher.jsonl
+for s in servers:
+    s.terminate()
+```
+
+```python
+# Cell 6: training data (teacher answers + refusals)
+!python -m scripts.build_sft_data --squad train-v2.0.json --hotpot hotpot.json --dolly dolly.jsonl --teacher data/sft/teacher.jsonl --require-teacher --out data/sft/public
+!cp data/sft/public/train.jsonl data/sft/train.jsonl
+!cp data/sft/public/val.jsonl data/sft/val.jsonl
+n = sum(1 for line in open("data/sft/teacher.jsonl"))
+assert n > 1500, f"only {n} teacher answers kept - check cell 5's verdicts"
+```
+
+```python
+# Cell 7: training, continued from round 2 (about 1-1.5 h + 15 min export)
+!python training/train_reader.py --init-adapter models/pluto-v1.0/pluto-v1.0-lora --lr 1e-4 --out /kaggle/working/pluto-v1.0-r3 2>&1 | grep -v "it/s\]" | tail -80
+```
+
+```python
+# Cell 8: keep the files to download (Output -> final/)
+import shutil, pathlib
+src = pathlib.Path("/kaggle/working/pluto-v1.0-r3")
+gguf = src / "pluto-v1.0-Q4_K_M.gguf"
+if not gguf.exists():
+    raise SystemExit(f"No model at {gguf}: training (cell 7) did not finish.")
+out = pathlib.Path("/kaggle/working/final"); out.mkdir(exist_ok=True)
+for f in [gguf, src / "report.json", *src.glob("*.zip"), pathlib.Path("data/sft/teacher.jsonl")]:
+    shutil.copy2(f, out / f.name)
+shutil.rmtree(src)
+for p in ["train-v2.0.json", "dolly.jsonl", "hotpot.json"]:
+    pathlib.Path(p).unlink(missing_ok=True)
+!ls -la /kaggle/working/final
+```
+
+Download `final/`: the GGUF, `report.json`, `pluto-v1.0-lora.zip` and `teacher.jsonl` (the
+teacher answers, for the paper). `report.json` adds `gold_answer_match` (full answers that still
+contain the dataset's short answer) and `mean_answer_words`.
+
 ## 4. On this machine: run it
 
 Unzip the official llama.cpp Windows build (github.com/ggml-org/llama.cpp releases,
@@ -148,7 +264,7 @@ Unzip the official llama.cpp Windows build (github.com/ggml-org/llama.cpp releas
 Then start the API with the Reader profile; it starts and stops `llama-server` itself:
 
 ```bash
-CGSO_CONFIG=configs/cgso-reader.yaml python -m uvicorn cgso_rag.api.app:app --port 8000
+CGSO_CONFIG=configs/pluto-v1.yaml python -m uvicorn cgso_rag.api.app:app --port 8000
 ```
 
 Measured on a Ryzen AI Max+ 392 (b12503, Q4_K_M): Vulkan on the Radeon 8060S reads 3,910 tokens/s
@@ -158,6 +274,9 @@ citation precision 0.96–0.97, refusal accuracy 0.78 on SQuAD's adversarial una
 
 ## Credit (required in the paper and model card)
 
+- Pluto V1.0 is fine-tuned from Qwen3.5-2B (never "built from scratch"). Before 2026-12-04 it was
+  called CGSO-Reader-2B; older commits and `report.json` files use that name.
 - Base model: Qwen3.5-2B, Qwen Team, Apache-2.0.
 - Training data: SQuAD 2.0 (CC BY-SA 4.0), HotpotQA (CC BY-SA 4.0), and the project corpus.
-- Gate: RSI-Jev (Apache-2.0). Compressor: NCM (MIT, Kumbong 2025).
+- Gate: RSI-Jev (Apache-2.0). Summaries: NCM (MIT, Kumbong et al. 2026).
+- Round 3 teacher answers: Qwen3.5-9B, Qwen Team, Apache-2.0 (GGUF by Unsloth). Dolly-15k (CC BY-SA 3.0).

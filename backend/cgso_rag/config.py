@@ -117,10 +117,11 @@ class GenerationConfig(BaseModel):
     mistral_dtype: Literal["float32", "bfloat16"] = "bfloat16"
     mistral_sample_temperature: float = 0.7
     local_path: str = "models/qwen2.5-1.5b-instruct"  # provider "local": any local chat model
-    # Provider "llamacpp": CGSO-Reader GGUF served by llama-server (training/README.md).
+    # Provider "llamacpp": Pluto V1.0, the project's Reader (GGUF), served by llama-server (training/README.md).
     # With a server path set, the API starts llama-server itself if nothing answers at the URL.
     llamacpp_base_url: str = "http://127.0.0.1:8089"
-    llamacpp_model_path: str = "models/cgso-reader/cgso-reader-2b-Q4_K_M.gguf"
+    llamacpp_model_path: str = "models/pluto-v1.0/pluto-v1.0-Q4_K_M.gguf"
+    llamacpp_model_name: str | None = "Pluto V1.0"  # the name shown with answers
     llamacpp_server_path: str | None = None
     llamacpp_gpu_layers: int = 99  # 0 = CPU only
     llamacpp_context: int = 4096

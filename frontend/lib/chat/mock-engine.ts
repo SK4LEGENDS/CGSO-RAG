@@ -79,7 +79,7 @@ They combine into a single score C in [0,1], which is compared against θ_high, 
     ],
   },
   models: {
-    body: "The reference configuration routes across three local Qwen3 tiers: 8B for simple and short queries, 14B for everyday questions, and 30B-A3B for multi-hop or recovered attempts [2]. Routing follows the query class from the classifier and the gate outcome, so a hard query escalates only when the cheap tier is not confident enough [1]. Everything runs through Ollama, which keeps the evaluation reproducible on a single workstation and keeps query text off third-party APIs.",
+    body: "Answers are written by Pluto V1.0, the project's own Reader: a 2B model fine-tuned from Qwen3.5-2B to answer only from the retrieved passages, cite every sentence and refuse when the passages do not hold the answer [2]. The decision gate decides whether a draft is accepted, verified, re-retrieved or regenerated, so extra work is spent only when the confidence signals call for it [1]. The model runs locally through llama.cpp, which keeps answers fast and keeps query text off third-party APIs.",
     sources: [
       {
         title: "§6 — Model routing",
@@ -88,10 +88,10 @@ They combine into a single score C in [0,1], which is compared against θ_high, 
           "Tier selection combines the query complexity class with the gate outcome and a recovery budget.",
       },
       {
-        title: "README — local inference tiers",
+        title: "README — the Reader model",
         doc: "README.md",
         snippet:
-          "qwen3:8b for lightweight queries, qwen3:14b for everyday ones, qwen3:30b-a3b as the recovery tier.",
+          "Pluto V1.0 (fine-tuned from Qwen3.5-2B) runs on llama.cpp; one answer takes about 0.3 s on a laptop GPU.",
       },
     ],
   },
@@ -119,7 +119,7 @@ function pickTemplate(query: string): AnswerTemplate {
   if (/(what is rag|retrieval.augmented|what does rag|definition)/.test(q)) return TEMPLATES.definition;
   if (/(confidence|gate|threshold|theta|score|cce|cdg)/.test(q)) return TEMPLATES.gate;
   if (/(cost|latency|retriev|compute|token)/.test(q)) return TEMPLATES.retrieval;
-  if (/(model|qwen|ollama|tier|llm)/.test(q)) return TEMPLATES.models;
+  if (/(model|pluto|qwen|llama|tier|llm)/.test(q)) return TEMPLATES.models;
   return TEMPLATES.default;
 }
 
@@ -239,14 +239,7 @@ export async function streamMockAnswer({
   const { decision, firedThreshold } = decideGate(confidence, thresholds);
   const template = pickTemplate(query);
   const sources = buildSources(template, signals.rsg);
-  const tier =
-    decision === "regenerate"
-      ? "qwen3:30b-a3b"
-      : queryClass === "multi-hop"
-        ? "qwen3:30b-a3b"
-        : queryClass === "factoid"
-          ? "qwen3:14b"
-          : "qwen3:8b";
+  const tier = "Pluto V1.0";
 
   const trace: TraceStep[] = [];
 

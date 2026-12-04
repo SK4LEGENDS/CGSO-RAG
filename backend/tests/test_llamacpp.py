@@ -1,4 +1,4 @@
-"""CGSO-Reader on llama-server: request shape, log-probabilities, streaming. No server needed."""
+"""Pluto V1.0 on llama-server: request shape, log-probabilities, streaming. No server needed."""
 
 from __future__ import annotations
 
@@ -98,7 +98,8 @@ def test_warm_up_reports_a_missing_gguf(tmp_path: Path) -> None:
 def test_build_llm_selects_llamacpp_and_resolves_paths() -> None:
     llm = build_llm(GenerationConfig(provider="llamacpp", llamacpp_server_path="tools/x/llama-server.exe"))
     assert isinstance(llm, LlamaCppLLM)
-    assert llm.name == "cgso-reader-2b-Q4_K_M"
+    assert llm.name == "Pluto V1.0"
+    assert llm.model_path is not None and llm.model_path.name == "pluto-v1.0-Q4_K_M.gguf"
     assert llm.server_path is not None and llm.server_path.is_absolute()
     command = llm.server_command()
     assert command[command.index("--port") + 1] == "8089" and "--jinja" in command

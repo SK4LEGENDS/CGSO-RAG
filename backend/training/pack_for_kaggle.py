@@ -1,7 +1,7 @@
 """Zip what the Kaggle notebook needs into one file to upload as a Kaggle Dataset.
 
 The repo has no git remote, so Kaggle cannot clone it. This bundles the package code,
-the data builder, the training script and the own-corpus SFT files and the round-1 LoRA adapter
+the data builder, the training script and the own-corpus SFT files, the teacher script and the latest LoRA adapter
 (no base weights, no uploads, no secrets).
 
 Usage (from backend/):
@@ -19,14 +19,16 @@ INCLUDE = [
     "cgso_rag/core/__init__.py",
     "cgso_rag/core/types.py",
     "cgso_rag/core/generation.py",
+    "cgso_rag/core/local_server.py",
     "cgso_rag/training",
     "scripts/__init__.py",
     "scripts/build_sft_data.py",
+    "scripts/teacher_answers.py",
     "training/train_reader.py",
     "data/sft",
-    # Round-1 adapter, so round 2 continues from it (`--init-adapter`), ~44 MB.
-    "models/cgso-reader/cgso-reader-2b-lora/adapter_model.safetensors",
-    "models/cgso-reader/cgso-reader-2b-lora/adapter_config.json",
+    # The latest adapter (round 2 now), so the next round continues from it (`--init-adapter`), ~44 MB.
+    "models/pluto-v1.0/pluto-v1.0-lora/adapter_model.safetensors",
+    "models/pluto-v1.0/pluto-v1.0-lora/adapter_config.json",
 ]
 SKIP_PARTS = {"__pycache__", ".env"}
 

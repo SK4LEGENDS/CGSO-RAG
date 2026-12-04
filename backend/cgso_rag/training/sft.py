@@ -1,4 +1,4 @@
-"""Supervised fine-tuning examples for the CGSO Reader.
+"""Supervised fine-tuning examples for Pluto V1.0, the Reader.
 
 Every example is rendered with the *serving* prompt (`LocalChatLLM.SYSTEM` and
 `OpenAILLM._prompt`), so the fine-tuned model is trained on exactly the text it
@@ -11,6 +11,10 @@ Converters turn public QA sets into one normalised record:
     {"id", "source", "question", "answers": [...], "passages": [{"title", "doc", "text"}],
      "cited": [passage indexes, 0-based, that hold the answer]}   # cited == [] -> unanswerable
     # optional "target": the finished assistant text (long answers with inline citations)
+
+Round 3 replaces short targets with teacher answers (see `check_teacher_answer`):
+complete, explained answers from the same passages, written by Qwen3.5-9B on Kaggle by
+`scripts/teacher_answers.py` and filtered for citations, gold answer and grounding.
 
 Supported raw formats: SQuAD v2 (JSON), HotpotQA distractor (JSON) and
 databricks-dolly-15k (JSONL). Questions
@@ -72,6 +76,8 @@ def to_messages(record: dict) -> dict:
             "id": record["id"],
             "source": record["source"],
             "answerable": bool(record["cited"]),
+            # Gold short answer, so evaluation can check a long answer still contains it.
+            "gold": answer if record["source"] != "dolly" and record["cited"] else None,
         },
     }
 
@@ -157,8 +163,21 @@ _STOP = frozenset(
 )
 
 
+# A period after an initial or a common abbreviation ("Magin K. S.", "Dr. Rao") ends no sentence.
+_NO_BREAK = re.compile(r"(?:\b[A-Z]|\b(?:Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|vs|etc|No|Fig|Vol|e\.g|i\.e))\.$")
+
+
 def split_sentences(text: str) -> list[str]:
-    return [part.strip() for part in _SENTENCE_END.split(" ".join(text.split())) if part.strip()]
+    sentences: list[str] = []
+    for part in _SENTENCE_END.split(" ".join(text.split())):
+        part = part.strip()
+        if not part:
+            continue
+        if sentences and _NO_BREAK.search(sentences[-1]):
+            sentences[-1] = f"{sentences[-1]} {part}"
+        else:
+            sentences.append(part)
+    return sentences
 
 
 def chunk_text(text: str, limit: int = SNIPPET_CHARS) -> list[str]:
@@ -290,6 +309,119 @@ def from_dolly(
             "cited": cited,
             "target": cite_sentences(response, [p["text"] for p in passages], cited),
         }
+
+
+# ------------------------------------------------------------------ teacher answers
+#
+# Round 3: a larger open model (Qwen3.5-9B, Apache-2.0) rewrites the targets of answerable
+# records as complete, explained answers from the same passages. The Reader keeps its size
+# and speed and learns the fuller style. Every teacher answer is filtered before use.
+
+TEACHER_SYSTEM = (
+    "You write model answers for a document assistant. Use only facts stated in the passages; "
+    "never add outside knowledge. Answer the question directly in the first sentence, as a "
+    "complete sentence, then add the supporting details, context or explanation the passages "
+    "give, combining information from different passages when it helps. A simple fact question "
+    "gets one to three sentences; an explanation, overview or summary gets up to six sentences, "
+    "and a list of several items may use '- ' bullets. Keep names, numbers and initials exactly "
+    "as written. End every sentence or bullet with the passage numbers it comes from, like [1] "
+    "or [2][3]. Do not mention the passages themselves and do not use headings."
+)
+TEACHER_MAX_WORDS = 160
+_CITE = re.compile(r"\[(\d+)\]")
+_META_TALK = re.compile(
+    r"\b(?:the|these|both|provided|given) (?:provided |given )?(?:passages?|text|context|documents?)\b"
+    r"|\bpassage \d|\baccording to\b",
+    re.IGNORECASE,
+)
+_THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+
+def teacher_messages(record: dict) -> list[dict]:
+    """The teacher sees the Reader's own user prompt, with its own instructions."""
+    user = to_messages(record)["messages"][1]
+    return [{"role": "system", "content": TEACHER_SYSTEM}, user]
+
+
+def _stem(word: str) -> str:
+    for suffix in ("ing", "ies", "ied", "es", "ed", "s", "e", "y"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            return word[: -len(suffix)]
+    return word
+
+
+# Function words a fluent answer adds around the facts; they say nothing the passages must hold.
+_GLUE = _STOP | frozenset(
+    "you your would could should can will may might must also both each either neither more most "
+    "other some such only very just about after before into over under between during through "
+    "because while however although then than so not yes there here both all any many much known "
+    "called named including include includes using used use uses make makes made well".split()
+)
+
+
+def grounded_share(text: str, passages: list[str]) -> float:
+    """Share of the answer's content words (stemmed) that occur in the passages."""
+    words = [_stem(w) for w in _WORD.findall(_CITE.sub(" ", text).lower()) if w not in _GLUE and len(w) > 2]
+    if not words:
+        return 0.0
+    source = {_stem(w) for w in _WORD.findall(" ".join(passages).lower())}
+    return sum(w in source for w in words) / len(words)
+
+
+def check_teacher_answer(text: str, record: dict, min_grounded: float = 0.75) -> tuple[str | None, str]:
+    """(cleaned answer, "ok") when a teacher answer is safe to train on, else (None, reason)."""
+    answer = clean_answer(_THINK.sub("", text)).strip()
+    if not answer or REFUSAL.lower().rstrip(".") in answer.lower():
+        return None, "empty or refused"
+    words = len(_WORD.findall(_CITE.sub("", answer).lower().replace("'", "")))
+    if words < 6 or words > TEACHER_MAX_WORDS:  # a full sentence, not a bare span
+        return None, "length"
+    if _META_TALK.search(answer) or answer.lstrip().startswith("#"):
+        return None, "mentions the passages"
+    n = len(record["passages"])
+    marks = {int(m) for m in _CITE.findall(answer)}
+    if not marks or any(m < 1 or m > n for m in marks):
+        return None, "bad citations"
+    if not marks & {i + 1 for i in record["cited"]}:
+        return None, "misses the gold passage"
+    for line in answer.splitlines():
+        for sentence in _line_sentences(line):
+            if not _CITE.search(sentence):
+                return None, "uncited sentence"
+    gold = record["answers"][0] if record["answers"] and record["source"] != "dolly" else None
+    if gold:
+        plain = " ".join(_CITE.sub("", answer).lower().split())
+        expected = gold.strip().rstrip(".").lower()
+        if expected in ("yes", "no"):
+            if not plain.startswith(expected):
+                return None, "wrong yes/no"
+        elif " ".join(expected.split()) not in plain:
+            return None, "gold answer missing"
+    if grounded_share(answer, [p["text"] for p in record["passages"]]) < min_grounded:
+        return None, "not grounded"
+    return answer, "ok"
+
+
+def passages_key(record: dict) -> str:
+    """Fingerprint of a record's passages in order: a teacher answer's [n] only fits these."""
+    return text_key("\n".join(p["text"] for p in record["passages"]))
+
+
+def apply_teacher(records: list[dict], teacher: dict[str, dict], *, require: bool = False) -> list[dict]:
+    """Give answerable records their teacher target. With `require`, drop answerable records without one.
+
+    `teacher` maps record id to a row of `teacher.jsonl` ({"id", "target", "passages_key"}).
+    """
+    out = []
+    for record in records:
+        row = teacher.get(record["id"]) if record["cited"] else None
+        if row and row.get("passages_key") == passages_key(record):
+            out.append({**record, "target": row["target"], "teacher": True})
+        elif record["cited"] and require:
+            continue
+        else:
+            out.append(record)
+    return out
 
 
 def apply_compression(record: dict, summaries: dict[str, str]) -> dict:

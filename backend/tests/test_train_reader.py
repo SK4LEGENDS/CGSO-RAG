@@ -20,7 +20,7 @@ def test_score_answer_and_citation() -> None:
     result = train_reader.score("Leeds [1][3].", "Leeds [1][3].")
     assert result == {
         "refusal_correct": True, "answer_match": True, "citation_match": True, "answerable": True,
-        "long": False, "long_f1": None,
+        "long": False, "long_f1": None, "gold_match": None,
     }
     wrong_cite = train_reader.score("Leeds [2].", "Leeds [1][3].")
     assert wrong_cite["answer_match"] and not wrong_cite["citation_match"]
@@ -39,3 +39,11 @@ def test_long_answers_are_scored_by_word_overlap() -> None:
     assert result["long"] and not result["answer_match"]
     assert 0.8 < result["long_f1"] < 1.0 and result["citation_match"]
     assert train_reader.score("Something else entirely.", reference)["long_f1"] == 0.0
+
+
+def test_full_answers_are_checked_for_the_gold_fact() -> None:
+    reference = "The plant has 3,200 solar panels on 6 acres near the railway station [2]."
+    result = train_reader.score("It has 3,200 solar panels on six acres [2].", reference, gold="3,200 solar panels")
+    assert result["gold_match"] is True
+    assert train_reader.score("It has many panels [2].", reference, gold="3,200 solar panels")["gold_match"] is False
+    assert train_reader.score("x [1].", reference)["gold_match"] is None

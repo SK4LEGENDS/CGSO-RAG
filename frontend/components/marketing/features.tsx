@@ -38,7 +38,7 @@ const FEATURES = [
   {
     icon: Cpu,
     title: "Built for small local models",
-    body: "Three Qwen3 tiers — 8B, 14B and 30B-A3B — served through Ollama, routed by complexity so cheap queries stay cheap.",
+    body: "Pluto V1.0, our 2B Reader fine-tuned from Qwen3.5-2B, runs locally on llama.cpp and answers in about a third of a second.",
   },
 ];
 

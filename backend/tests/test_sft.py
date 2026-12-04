@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import pytest
+
 from cgso_rag.core.generation import LocalChatLLM
+from cgso_rag.training import sft
 from cgso_rag.training.sft import (
     REFUSAL,
     apply_compression,
@@ -153,3 +156,78 @@ def test_lists_keep_their_lines_and_numbers_are_not_sentences() -> None:
     assert cite_sentences(inline, passages, [0, 1]) == (
         "1. Coffee came from Ethiopia [1]. 2. Brazil leads coffee production [2]."
     )
+
+
+def test_initials_and_titles_do_not_end_a_sentence() -> None:
+    from cgso_rag.training.sft import split_sentences
+
+    assert split_sentences("Team: Magin K. S., Jai Krishna R. E., Sarath. Next one.") == [
+        "Team: Magin K. S., Jai Krishna R. E., Sarath.",
+        "Next one.",
+    ]
+    assert split_sentences("Dr. Rao wrote it in 1937. It sold well.") == ["Dr. Rao wrote it in 1937.", "It sold well."]
+
+
+# ------------------------------------------------------------------ round 3: teacher answers
+
+
+def _teacher_record(source: str = "squad_v2", answers: list[str] | None = None) -> dict:
+    return {
+        "id": "r1",
+        "source": source,
+        "question": "What powers the plant?",
+        "answers": answers if answers is not None else ["3,200 solar panels"],
+        "cited": [1],
+        "passages": [
+            {"title": "Members", "doc": "d", "text": "Membership costs 1,500 rupees per year."},
+            {"title": "Plant", "doc": "d", "text": "The plant has 3,200 solar panels on 6 acres near the railway station."},
+            {"title": "Plans", "doc": "d", "text": "A second plant near Kottai Lake is planned."},
+        ],
+    }
+
+
+def test_teacher_answer_is_kept_when_full_cited_and_grounded() -> None:
+    answer = "The plant is powered by 3,200 solar panels, which sit on 6 acres near the railway station [2]."
+    assert sft.check_teacher_answer(answer, _teacher_record()) == (answer, "ok")
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ("3,200 solar panels [2].", "length"),
+        ("The plant is powered by 3,200 solar panels on 6 acres [4].", "bad citations"),
+        ("The plant is powered by 3,200 solar panels on 6 acres [1].", "misses the gold passage"),
+        ("The plant is powered by solar panels on 6 acres near the station [2].", "gold answer missing"),
+        ("The plant is powered by 3,200 solar panels. They sit on 6 acres [2].", "uncited sentence"),
+        ("According to the passages, the plant uses 3,200 solar panels on 6 acres [2].", "mentions the passages"),
+        ("The plant is powered by 3,200 solar panels imported from Germany in 1995 [2].", "not grounded"),
+    ],
+)
+def test_teacher_answer_filter_rejects(answer: str, reason: str) -> None:
+    assert sft.check_teacher_answer(answer, _teacher_record()) == (None, reason)
+
+
+def test_teacher_yes_no_answer_must_lead_with_the_gold() -> None:
+    record = _teacher_record(answers=["yes"])
+    assert sft.check_teacher_answer("Yes, the plant has 3,200 solar panels on 6 acres [2].", record)[1] == "ok"
+    assert sft.check_teacher_answer("No, the plant has 3,200 solar panels on 6 acres [2].", record)[1] == "wrong yes/no"
+
+
+def test_teacher_targets_only_fit_the_same_passages() -> None:
+    record = _teacher_record()
+    row = {"id": "r1", "target": "T [2].", "passages_key": sft.passages_key(record)}
+    assert sft.apply_teacher([record], {"r1": row})[0]["target"] == "T [2]."
+
+    reordered = {**record, "passages": record["passages"][::-1]}
+    assert "target" not in sft.apply_teacher([reordered], {"r1": row})[0]
+    assert sft.apply_teacher([reordered], {"r1": row}, require=True) == []
+
+
+def test_teacher_prompt_shows_the_readers_passages() -> None:
+    messages = sft.teacher_messages(_teacher_record())
+    assert messages[0]["content"] == sft.TEACHER_SYSTEM
+    assert messages[1]["content"].startswith("Question: What powers the plant?\n\nPassages:\n[1] Members")
+
+
+def test_examples_carry_the_gold_short_answer() -> None:
+    assert sft.to_messages(_teacher_record())["meta"]["gold"] == "3,200 solar panels"

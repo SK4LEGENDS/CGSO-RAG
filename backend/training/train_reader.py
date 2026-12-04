@@ -1,4 +1,4 @@
-"""Fine-tune CGSO-Reader-2B from Qwen3.5-2B (text-only), evaluate it, export GGUF.
+"""Fine-tune Pluto V1.0 from Qwen3.5-2B (text-only), evaluate it, export GGUF.
 
 Runs on a free Kaggle / Colab T4 (16 GB). Not imported by the API or the tests.
 
@@ -14,7 +14,7 @@ Usage on Kaggle (GPU T4, internet on):
     python training/train_reader.py --smoke                 # 30 steps, proves the stack works
     python training/train_reader.py --epochs 1 --gguf q4_k_m,q5_k_m
     # round 2: continue from the round-1 adapter on the mixed short + long data
-    python training/train_reader.py --init-adapter models/cgso-reader/cgso-reader-2b-lora --lr 1e-4
+    python training/train_reader.py --init-adapter models/pluto-v1.0/pluto-v1.0-lora --lr 1e-4
 """
 
 from __future__ import annotations
@@ -38,8 +38,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--train", type=Path, default=Path("data/sft/train.jsonl"))
     parser.add_argument("--val", type=Path, default=Path("data/sft/val.jsonl"))
     parser.add_argument("--model", default="unsloth/Qwen3.5-2B")
-    parser.add_argument("--name", default="cgso-reader-2b")
-    parser.add_argument("--out", type=Path, default=Path("/kaggle/working/cgso-reader"))
+    parser.add_argument("--name", default="pluto-v1.0")
+    parser.add_argument("--out", type=Path, default=Path("/kaggle/working/pluto-v1.0"))
     parser.add_argument("--seq-len", type=int, default=1536)
     parser.add_argument("--epochs", type=float, default=1.0)
     parser.add_argument("--max-steps", type=int, default=-1)
@@ -75,8 +75,11 @@ def word_f1(prediction: str, reference: str) -> float:
     return 2 * precision * recall / (precision + recall)
 
 
-def score(prediction: str, reference: str) -> dict:
-    """Answer match (short) or word F1 (long), refusal correctness and citation match for one example."""
+def score(prediction: str, reference: str, gold: str | None = None) -> dict:
+    """Answer match (short) or word F1 (long), refusal correctness and citation match for one example.
+
+    `gold` is the dataset's short answer (SQuAD/HotpotQA): a full answer must still contain it.
+    """
     ref_refuse = reference.strip() == REFUSAL
     pred_refuse = REFUSAL.lower().rstrip(".") in prediction.lower()
     ref_answer = CITATION.sub("", reference).strip().rstrip(".").lower()
@@ -89,6 +92,7 @@ def score(prediction: str, reference: str) -> dict:
         "answerable": not ref_refuse,
         "long": long,
         "long_f1": word_f1(pred_answer, ref_answer) if long else None,
+        "gold_match": (" ".join(gold.lower().rstrip(".").split()) in " ".join(pred_answer.split())) if gold else None,
     }
 
 
@@ -110,8 +114,9 @@ def evaluate(model, tokenizer, rows: list[dict], limit: int) -> dict:  # noqa: A
         latencies.append(time.perf_counter() - start)
         prediction = tokenizer.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
         reference = row["messages"][-1]["content"]
-        result = score(prediction, reference)
+        result = score(prediction, reference, row.get("meta", {}).get("gold"))
         result["source"] = row.get("meta", {}).get("source", "?")
+        result["words"] = len(CITATION.sub("", prediction).split())
         results.append(result)
         if result["long"] and long_samples < 4:
             long_samples += 1
@@ -121,6 +126,8 @@ def evaluate(model, tokenizer, rows: list[dict], limit: int) -> dict:  # noqa: A
             samples.append({"reference": reference, "prediction": prediction})
     short = [r for r in results if r["answerable"] and not r["long"]] or [{"answer_match": False}]
     long = [r["long_f1"] for r in results if r["long"]]
+    gold = [r["gold_match"] for r in results if r["gold_match"] is not None]
+    answered = [r for r in results if r["answerable"]]
     by_source: dict[str, int] = {}
     for r in results:
         by_source[r["source"]] = by_source.get(r["source"], 0) + 1
@@ -130,6 +137,8 @@ def evaluate(model, tokenizer, rows: list[dict], limit: int) -> dict:  # noqa: A
         "answer_match": sum(r["answer_match"] for r in short) / len(short),
         "long_answers": len(long),
         "long_word_f1": sum(long) / len(long) if long else None,
+        "gold_answer_match": sum(gold) / len(gold) if gold else None,  # full answers that keep the fact
+        "mean_answer_words": sum(r["words"] for r in answered) / max(1, len(answered)),
         "refusal_accuracy": sum(r["refusal_correct"] for r in results) / max(1, len(results)),
         "citation_match": sum(r["citation_match"] for r in results) / max(1, len(results)),
         "gpu_seconds_per_answer": sum(latencies) / max(1, len(latencies)),

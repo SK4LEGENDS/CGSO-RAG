@@ -21,7 +21,7 @@ const FAQS = [
   },
   {
     q: "Which models does it run on?",
-    a: "The reference build uses three Qwen3 tiers served through Ollama — 8B for simple queries, 14B for everyday ones, and 30B-A3B for hard or recovered cases. The routing logic is model-agnostic, so a hosted API can be swapped in.",
+    a: "Answers come from Pluto V1.0, the project's own Reader: a 2B model fine-tuned from Qwen3.5-2B to answer only from your documents, cite every sentence and refuse when the answer is not there. It runs locally through llama.cpp, about a third of a second per answer on a laptop GPU. RSI-Jev checks claims at the gate, and NCM drafts quick document summaries that are shown only when verified.",
   },
   {
     q: "Can I see and tune the thresholds?",

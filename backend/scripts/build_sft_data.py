@@ -1,4 +1,4 @@
-"""Build the CGSO Reader fine-tuning set (chat-format JSONL for Unsloth / TRL).
+"""Build the Pluto V1.0 (Reader) fine-tuning set (chat-format JSONL for Unsloth / TRL).
 
 Sources (any subset):
   --squad   SQuAD v2 JSON (train-v2.0.json)        answerable + unanswerable, one citation
@@ -6,6 +6,8 @@ Sources (any subset):
   --dolly   databricks-dolly-15k JSONL             longer answers (summaries, explanations), not capped by --limit
   --own     JSONL {"id","question","answers"}      the project corpus, passages from the live retriever
   --summaries  JSONL {"key","summary"} from NCM    optional compressed passages (see sft.apply_compression)
+  --teacher JSONL from scripts/teacher_answers.py   round 3: complete, explained answers replace short targets;
+            with --require-teacher, answerable examples without a teacher answer are left out
 
 Public sets are large: run this on Kaggle/Colab next to the training notebook, so the
 raw downloads never need to live on this machine. Only `--own` needs the local index.
@@ -30,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cgso_rag.training.sft import (  # noqa: E402
     PASSAGES_PER_EXAMPLE,
     apply_compression,
+    apply_teacher,
     from_dolly,
     from_hotpotqa,
     from_squad_v2,
@@ -80,7 +83,8 @@ def own_records(path: Path, top_k: int) -> list[dict]:
 
 def cap(records: list[dict], limit: int | None, max_refusal_share: float, rng: random.Random) -> list[dict]:
     rng.shuffle(records)
-    answerable = [r for r in records if r["cited"]]
+    # Teacher-written answers first, so --limit keeps them.
+    answerable = sorted((r for r in records if r["cited"]), key=lambda r: not r.get("teacher"))
     refusals = [r for r in records if not r["cited"]]
     if limit:
         answerable = answerable[:limit]
@@ -95,6 +99,8 @@ def main() -> None:
     parser.add_argument("--dolly", type=Path)
     parser.add_argument("--own", type=Path)
     parser.add_argument("--summaries", type=Path)
+    parser.add_argument("--teacher", type=Path)
+    parser.add_argument("--require-teacher", action="store_true")
     parser.add_argument("--limit", type=int, default=None, help="answerable examples per source")
     parser.add_argument("--max-refusal-share", type=float, default=0.25)
     parser.add_argument("--val-fraction", type=float, default=0.05)
@@ -105,19 +111,29 @@ def main() -> None:
         parser.error("give at least one of --squad, --hotpot, --dolly, --own")
 
     rng = random.Random(args.seed)
+    teacher: dict[str, dict] = {}
+    if args.teacher:
+        for line in args.teacher.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                row = json.loads(line)
+                teacher[row["id"]] = row
+
+    def prepare(records: list[dict]) -> list[dict]:
+        return apply_teacher(records, teacher, require=args.require_teacher) if teacher else records
+
     records: list[dict] = []
     if args.squad:
         data = json.loads(args.squad.read_text(encoding="utf-8"))
-        records += cap(list(from_squad_v2(data, args.seed)), args.limit, args.max_refusal_share, rng)
+        records += cap(prepare(list(from_squad_v2(data, args.seed))), args.limit, args.max_refusal_share, rng)
     if args.hotpot:
         rows = json.loads(args.hotpot.read_text(encoding="utf-8"))
-        records += cap(list(from_hotpotqa(rows, args.seed)), args.limit, 0.0, rng)
+        records += cap(prepare(list(from_hotpotqa(rows, args.seed))), args.limit, 0.0, rng)
     if args.dolly:
         rows = [json.loads(line) for line in args.dolly.read_text(encoding="utf-8").splitlines() if line.strip()]
-        records += cap(list(from_dolly(rows, args.seed)), None, 0.15, rng)
+        records += cap(prepare(list(from_dolly(rows, args.seed))), None, 0.15, rng)
     if args.own:
         # Own-corpus refusals are real retrieval misses: keep all of them.
-        records += own_records(args.own, PASSAGES_PER_EXAMPLE)
+        records += prepare(own_records(args.own, PASSAGES_PER_EXAMPLE))
     if args.summaries:
         summaries = {}
         for line in args.summaries.read_text(encoding="utf-8").splitlines():
@@ -134,7 +150,8 @@ def main() -> None:
             split = split_of(record["id"], args.val_fraction)
             example = to_messages(record)
             handles[split].write(json.dumps(example, ensure_ascii=False) + "\n")
-            counts[f"{split}/{record['source']}/{'answer' if record['cited'] else 'refuse'}"] += 1
+            kind = ("teacher" if record.get("teacher") else "answer") if record["cited"] else "refuse"
+            counts[f"{split}/{record['source']}/{kind}"] += 1
     finally:
         for handle in handles.values():
             handle.close()

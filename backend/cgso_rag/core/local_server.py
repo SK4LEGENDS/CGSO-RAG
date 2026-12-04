@@ -1,6 +1,6 @@
 """Start a local model server once, wait until it answers, stop it when the API exits.
 
-Used for llama-server (CGSO-Reader) and the NCM summary server, which run as their own
+Used for llama-server (Pluto V1.0) and the NCM summary server, which run as their own
 processes: llama.cpp is a native binary and NCM needs its own Python environment.
 """
 
