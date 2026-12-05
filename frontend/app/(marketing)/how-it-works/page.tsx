@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Chain, Code, DocHero, DocSection, InfoTable } from "@/components/docs/doc-kit";
 import { PipelineFlowchart } from "@/components/docs/pipeline-flowchart";
+import { StackWall } from "@/components/docs/stack-wall";
 
 export const metadata: Metadata = {
   title: "How it works",
@@ -357,6 +358,7 @@ export default function HowItWorksPage() {
       </DocSection>
 
       <DocSection id="stack" eyebrow="Tech stack" title="Everything it is built with.">
+        <StackWall />
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {STACK.map((group) => (
             <section key={group.group} aria-label={group.group} className="rounded-2xl border border-bone/90 bg-surface p-5">
