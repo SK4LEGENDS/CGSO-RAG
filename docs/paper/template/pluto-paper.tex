@@ -1,0 +1,618 @@
+% =============================================================================
+%  Pluto 2.0 / CGSO-RAG -- research paper BASE TEMPLATE (IEEE conference format)
+% =============================================================================
+%  How to use this file
+%  --------------------
+%  * Every number already in the text comes from a file in the repo; the source is named in a
+%    `% SRC:` comment next to it. Re-run the script and update the number if the run changes.
+%  * \TBD{...}   = not measured yet / still to decide. Renders in red. Search for "\TBD" before
+%                  submission: none may remain.
+%  * \VERIFY{...} = a fact that must be re-checked (a version, a checkpoint, a citation).
+%  * \NOTE{...}  = writing guidance for that section. Set \notesfalse below to hide all of them.
+%  * Figures fall back to a labelled box until the PDF exists in figures/.
+%  * Build: pdflatex pluto-paper && bibtex pluto-paper && pdflatex pluto-paper (x2)
+%  * Naming (keep consistent): "Pluto 2.0" = the system; "CGSO-RAG" = the method;
+%    "Pluto V1.0" = the Reader model, ALWAYS "fine-tuned from Qwen3.5-2B".
+%  * Mandatory credits: Qwen3.5-2B and Qwen3.5-9B (Apache-2.0), RSI-Jev (code MIT, weights
+%    Apache-2.0), NCM (MIT, Kumbong et al.), SQuAD 2.0 / HotpotQA (CC BY-SA 4.0), Dolly-15k
+%    (CC BY-SA 3.0). See the Model and data licences table.
+% =============================================================================
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+% ---------------------------------------------------------------- authoring macros
+\newif\ifnotes \notestrue          % \notesfalse to hide guidance in the final build
+\newcommand{\TBD}[1]{\textcolor{red}{[TBD: #1]}}
+\newcommand{\VERIFY}[1]{\textcolor{orange!80!black}{[verify: #1]}}
+\newcommand{\NOTE}[1]{\ifnotes\par\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\footnotesize\textcolor{blue!60!black}{\textbf{Writing note.} #1}}}\par\fi}
+
+% ---------------------------------------------------------------- names used throughout
+\newcommand{\sys}{Pluto~2.0}
+\newcommand{\method}{CGSO-RAG}
+\newcommand{\reader}{Pluto~V1.0}
+\newcommand{\jev}{RSI-Jev}
+\newcommand{\C}{\mathcal{C}}
+
+% ---------------------------------------------------------------- figure slots
+\newcommand{\figslot}[3]{%
+  \begin{figure}[!t]\centering
+    \IfFileExists{figures/#1}{\includegraphics[width=\columnwidth]{figures/#1}}%
+    {\fbox{\parbox{0.92\columnwidth}{\centering\vspace{2cm}\textit{[Figure slot: #2]}\vspace{2cm}}}}
+    \caption{#3}\label{fig:#1}
+  \end{figure}}
+
+\algnewcommand{\algorithmicinput}{\textbf{Input:}}
+\algnewcommand{\algorithmicoutput}{\textbf{Output:}}
+\algnewcommand{\Input}{\item[\algorithmicinput]}
+\algnewcommand{\Output}{\item[\algorithmicoutput]}
+
+\begin{document}
+\setlength{\tabcolsep}{4pt}
+
+% =============================================================================
+\title{Confidence-Gated Retrieval-Augmented Generation on a Laptop:\\
+\method{} with a Fine-Tuned 2B Reader and Open-Weight Decision Routing}
+% \NOTE: title alternatives
+%   "Retrieve Only When It Matters: ..."  /  "Pluto 2.0: Measured Confidence for Local RAG"
+
+\author{%
+\IEEEauthorblockN{\TBD{Author 1}}
+\IEEEauthorblockA{\textit{\TBD{School / Department}}\\
+\textit{Vellore Institute of Technology}\\
+\TBD{City}, India\\
+\TBD{email}}
+\and
+\IEEEauthorblockN{\TBD{Author 2 / Guide}}
+\IEEEauthorblockA{\textit{\TBD{School / Department}}\\
+\textit{Vellore Institute of Technology}\\
+\TBD{City}, India\\
+\TBD{email}}}
+
+\maketitle
+
+% =============================================================================
+\begin{abstract}
+\NOTE{150--250 words. One sentence each: problem, method, what is new, setup, three headline
+numbers, one honest limitation. Write it LAST. The draft below uses only measured numbers.}
+Retrieval-augmented generation (RAG) usually retrieves for every question and returns every
+answer with the same apparent certainty. We present \method{}, a confidence-gated RAG method,
+and \sys{}, a system that runs it entirely on a laptop. Each draft answer receives a
+confidence score $\C$ built from signals measured outside the prompt: token confidence,
+self-consistency, retrieval gap and lexical grounding. An open-weight typed-decision model,
+\jev{}, maps $\C$ to one of four actions (accept, re-retrieve, verify, regenerate) within
+per-class thresholds that adapt from feedback. Answers are written by \reader{}, a reader we
+fine-tuned from Qwen3.5-2B with LoRA and serve quantised on an integrated GPU (median
+0.27\,s per answer). Document overviews are drafted by NCM, a coarse-to-fine generator, and
+shown only if \jev{} verifies them. On 610 questions from SQuAD~2.0, HotpotQA and our own
+corpus, $\C$ predicts first-draft correctness with AUROC 0.70 and ECE 0.057. \method{}
+matches or slightly exceeds always-retrieve accuracy (SQuAD~2.0 EM 70.3\% vs 67.7\%) and
+refuses more unanswerable questions (75\% vs 70\%), and the learned gate needs 24\% fewer
+retrievals and 27\% fewer model calls than a rule gate at equal accuracy. It costs latency
+(1.86\,s vs 0.66\,s median), and with untuned thresholds the gate almost never accepts.
+\TBD{update after threshold re-tuning and Reader round 3}
+\end{abstract}
+% SRC: backend/data/bench/metrics.json (2026-12-05); backend/training/README.md
+
+\begin{IEEEkeywords}
+retrieval-augmented generation, confidence estimation, selective prediction, decision gate,
+small language models, LoRA fine-tuning, on-device inference, prompt injection
+\end{IEEEkeywords}
+
+% =============================================================================
+\section{Introduction}\label{sec:intro}
+\NOTE{Four paragraphs: (1) the problem and why it matters; (2) what existing adaptive RAG
+does and what it leaves open; (3) our idea in one paragraph; (4) contributions as a list, each
+pointing to a section. End with a one-line roadmap.}
+
+Retrieval-augmented generation grounds a language model's answer in retrieved passages
+\cite{lewis2020rag}. Standard pipelines have two weaknesses. They retrieve for every question,
+including ones that need no evidence, and they return a fluent wrong answer looking exactly
+like a fluent right one. Both are worse on local hardware, where every model call is paid in
+seconds and small models are more often wrong.
+
+Adaptive retrieval methods decide \emph{when} to retrieve from the generator's own uncertainty
+\cite{jiang2023flare,su2024dragin} or from trained reflection tokens \cite{asai2023selfrag}.
+\TBD{one or two sentences on what they leave open: no user-visible confidence, decision
+taken by the generator itself, GPU-scale models, no defence against poisoned documents.}
+
+\method{} scores every draft with a confidence $\C$ computed from measured signals, and a
+separate open-weight decision model chooses a recovery action within thresholds that depend
+on the query class. The whole system---reader, router, retrieval, storage and interface---runs
+on one laptop with no discrete GPU and no hosted API.
+
+Our contributions are:
+\begin{itemize}
+\item \textbf{A bounded confidence-gated loop} (Section~\ref{sec:method}): four actions, explicit
+  budgets, a traceable decision for every answer, and a verification rule that never rewrites
+  an answer from zero supported claims.
+\item \textbf{A label-free confidence score} (Section~\ref{sec:conf}) whose components are
+  measured on the model that wrote the answer, with an analysis of each signal's contribution
+  (Table~\ref{tab:signals}).
+\item \textbf{\reader{}} (Section~\ref{sec:reader}): a 2B cited-answer reader fine-tuned from
+  Qwen3.5-2B in three rounds on free cloud GPUs and served at about 0.3\,s per answer on an
+  integrated GPU.
+\item \textbf{A hybrid Reader + NCM summariser} (Section~\ref{sec:ncm}) in which a non-QA
+  generator's output is shown only after typed-decision verification.
+\item \textbf{An empirical study} (Section~\ref{sec:results}) on 610 questions against
+  closed-book, always-retrieve and rule-gate baselines, including calibration, gate outcomes,
+  cost, and threshold learning.
+\end{itemize}
+
+% =============================================================================
+\section{Related Work}\label{sec:related}
+\NOTE{One paragraph per theme. Each ends with how \method{} differs. 15--30 references is
+typical for a conference paper. Verify every entry in references.bib (see
+docs/paper/references-verification.md).}
+
+\textbf{Retrieval-augmented generation.} \cite{lewis2020rag}. \TBD{2--3 recent surveys or systems.}
+
+\textbf{Adaptive and budgeted retrieval.} FLARE \cite{jiang2023flare}, DRAGIN
+\cite{su2024dragin}, Self-RAG \cite{asai2023selfrag}, AB-RAG \cite{abrag2026}. \method{} differs in
+that the decision is made by a separate typed-decision model over a confidence score, not by the
+generator.
+
+\textbf{Confidence, calibration and selective prediction.} Calibration \cite{guo2017calibration},
+selective classification \cite{geifman2017selective}, self-knowledge of LMs
+\cite{kadavath2022know}, sampling consistency \cite{wang2023selfconsistency,manakul2023selfcheckgpt}.
+
+\textbf{Small models and efficient fine-tuning.} Qwen \cite{qwen35}, LoRA \cite{hu2022lora},
+quantised local inference \cite{llamacpp}.
+
+\textbf{Hybrid lexical--dense retrieval.} BM25 \cite{robertson2009bm25}, reciprocal rank fusion
+\cite{cormack2009rrf}.
+
+\textbf{Coarse-to-fine generation.} NCM \cite{ncm}.
+
+\textbf{Indirect prompt injection.} \cite{greshake2023injection}. Our ingestion sanitiser
+quarantines hidden and instruction-like text before indexing.
+
+% =============================================================================
+\section{System Overview}\label{sec:overview}
+\NOTE{One figure, one paragraph. A reader should understand the request flow from
+Fig.~\ref{fig:arch} alone.}
+
+Fig.~\ref{fig:arch} shows a request. The query classifier (QCC) labels the question as
+\emph{simple}, \emph{factoid}, \emph{multi-hop} or \emph{open-ended} and flags rare entities.
+Hybrid retrieval returns the top-5 passages. \reader{} writes a cited draft (or NCM drafts an
+overview, Section~\ref{sec:ncm}). The confidence estimator (CCE) scores it, the decision gate
+(CDG) chooses an action, and the threshold optimiser (TSO) updates the class thresholds from
+feedback. All state lives in one embedded LanceDB database \cite{lancedb}.
+
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, minimum height=9mm, minimum width=19mm, align=center, font=\footnotesize},
+  ext/.style={box, dashed},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  node distance=5mm]
+\node[box] (q) {Question\\+ scope};
+\node[box, right=of q] (qcc) {QCC\\class, rare ent.};
+\node[box, right=of qcc] (ret) {Hybrid retrieval\\BM25 + dense, RRF};
+\node[box, right=of ret] (draft) {Draft\\\reader{} / NCM};
+\node[box, right=of draft] (cce) {CCE\\$\C$ from signals};
+\node[box, right=of cce] (gate) {CDG\\\jev{} gate};
+\node[box, right=of gate] (out) {Answer\\+ $\C$ + trace};
+\node[box, below=9mm of gate] (act) {Re-retrieve / Verify / Regenerate};
+\node[box, below=9mm of cce] (tso) {TSO\\per-class $\theta$};
+\node[box, below=9mm of ret, minimum width=40mm] (db) {LanceDB: chunks, query\_log, feedback, thresholds, security\_log};
+\node[ext, below=9mm of qcc] (ing) {Ingest + sanitiser\\+ CPC chunking};
+\draw[arr] (q) -- (qcc); \draw[arr] (qcc) -- (ret); \draw[arr] (ret) -- (draft);
+\draw[arr] (draft) -- (cce); \draw[arr] (cce) -- (gate); \draw[arr] (gate) -- node[above,font=\scriptsize]{accept} (out);
+\draw[arr] (gate) -- (act); \draw[arr] (act.west) -| (ret.south east);
+\draw[arr] (tso) -- (gate); \draw[arr] (db) -- (ret); \draw[arr] (ing) -- (db);
+\draw[arr, dashed] (out.south) |- ($(tso.east)+(0,-2mm)$) node[pos=0.25,right,font=\scriptsize]{feedback};
+\end{tikzpicture}
+\caption{\sys{} request flow. QCC: query complexity classifier; CCE: confidence estimator;
+CDG: confidence decision gate; TSO: threshold self-optimiser. \TBD{redraw for camera-ready if needed}}
+\label{fig:arch}
+\end{figure*}
+
+% =============================================================================
+\section{Method}\label{sec:method}
+\NOTE{Define everything formally once. Use the algorithms; keep prose short. Every constant
+here must match backend/configs/pluto-v1.yaml.}
+
+\subsection{Query classification}
+\TBD{rules for the four classes (backend/cgso\_rag/core/qcc.py); rare-entity rule: a token
+of length $\geq 4$ absent from the corpus vocabulary forces retrieval.}
+
+\subsection{Hybrid retrieval}
+Let $r_{\text{bm25}}(p)$ and $r_{\text{dense}}(p)$ be the ranks of passage $p$. We fuse them with
+weighted reciprocal rank fusion \cite{cormack2009rrf}:
+\begin{equation}
+s(p) = \frac{1-\alpha}{k + r_{\text{bm25}}(p)} + \frac{\alpha}{k + r_{\text{dense}}(p)},\qquad k=60,\ \alpha=0.2.
+\end{equation}
+\VERIFY{check that $\alpha$ weights the dense side in retrieval.py}. Dense vectors are a
+384-dimensional signed hashing embedding of unigrams (no pretrained weights). Overlapping
+neighbouring chunks are removed so one passage is not shown twice.
+% SRC: configs/pluto-v1.yaml retrieval.*
+
+\subsection{Confidence estimation}\label{sec:conf}
+For a draft $a$ with token log-probabilities $\ell_{1..n}$, passages $P$ and dense scores $d$:
+\begin{align}
+\text{TC} &= \exp\Big(\tfrac{1}{n}\textstyle\sum_i \ell_i\Big) &&\text{token confidence}\\
+\text{SCS} &= \operatorname{mean}_{i<j}\cos(\mathbf{e}(a_i),\mathbf{e}(a_j)) &&\text{over } m=3 \text{ samples}\\
+\text{RSG} &= \textsc{Gap}(d) &&\text{top hit vs.\ next distinct passage}\\
+\text{GRD} &= \frac{|\{w\in W(a): w\in P\}|}{|W(a)|} &&\text{lexical grounding}
+\end{align}
+where $W(a)$ is the set of content words of length $\geq4$ without stopwords. With several drafts
+\begin{equation}
+\C = 0.40\,\text{TC} + 0.35\,\text{SCS} + 0.25\,\text{RSG},
+\end{equation}
+and with one draft SCS is not measured and is replaced by GRD with the same weight. SCS is
+skipped (prior 0.78) when TC $\geq 0.86$ and RSG $\geq 0.84$.
+\NOTE{Report the entropy-trend failure here or in Discussion: it saturated at 0/1 on greedy
+answers because mean entropy $\to0$. Keep it; reviewers value negative findings.}
+% SRC: core/confidence.py; configs/pluto-v1.yaml confidence.*
+
+\subsection{Decision gate}
+Per class $c$ the thresholds $\theta_h > \theta_m > \theta_l$ define the allowed action set
+\begin{equation}
+\begin{aligned}
+\mathcal{K}(\C)=\{\text{regen}\}&\cup\{\text{verify}:\C\ge\theta_l\}\\
+&\cup\{\text{re-retrieve}:\C\ge\theta_m\}\cup\{\text{accept}:\C\ge\theta_h\}.
+\end{aligned}
+\end{equation}
+\jev{} \cite{rsijev} receives the state and a \texttt{choice} question over the four actions and
+returns a distribution $p$; the gate picks $\arg\max_{k\in\mathcal{K}} p_k$. If the router is
+unavailable the rule gate (highest allowed band) is used and the trace says so.
+
+\begin{algorithm}[t]
+\caption{ANSWER: bounded confidence-gated loop}\label{alg:answer}
+\begin{algorithmic}[1]
+\Input question $q$, scope $S$, budget $B$
+\Output answer $a$, action $\pi$, confidence $\C$, trace $T$
+\State $c \gets \textsc{Classify}(q)$; $\theta\gets\theta_c$; $r\gets\textsc{Retrieve}(q,S)$
+\Loop
+  \If{$B$ exhausted} \Return best draft, flagged \EndIf
+  \State $a,\ell\gets\textsc{Draft}(q,r)$; $\C\gets\textsc{Confidence}(\ell,a,r)$
+  \State $\pi\gets\textsc{Gate}(\C,\theta,a)$
+  \If{$\pi=$ accept} \Return $(a,\pi,\C)$
+  \ElsIf{$\pi=$ re-retrieve} $r\gets\textsc{Retrieve}(q,S,\text{deeper})$
+  \ElsIf{$\pi=$ verify} \Return $(\textsc{Verify}(a,r),\pi,\C)$
+  \Else\ $q\gets\textsc{Rewrite}(q)$; $r\gets\textsc{Retrieve}(q,S)$
+  \EndIf
+\EndLoop
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Claim verification}
+Each statement sentence is checked by a \jev{} \texttt{noul} question (supported $\geq0.5$).
+Unsupported sentences are removed; claims the router could not answer are kept as
+\emph{unchecked}; if no claim is supported the draft is shown as \emph{unverified} instead of
+being rewritten from nothing.
+
+\subsection{Threshold self-optimisation}
+After a correctness label $y$ for class $c$ with learning rate $\eta=0.02$: if correct,
+$\theta_h\mathrel{-}=\eta$, $\theta_m\mathrel{-}=\eta/2$, $\theta_l\mathrel{-}=\eta/4$; if wrong,
+$\theta_h\mathrel{+}=k\eta$ with $k=1.5$ when the answer had been accepted (else 1), and
+$\theta_m,\theta_l$ rise by $\eta/2,\eta/4$. Values are clamped
+($\theta_h\in[0.55,0.95]$) and persisted per class. Initial values are in Table~\ref{tab:classes}.
+% SRC: core/tso.py
+
+\subsection{Budgets}
+Each request is bounded by 2 retrievals, 1 regeneration, 6 model calls and a 30\,s deadline.
+% SRC: configs/pluto-v1.yaml budgets.*
+
+% =============================================================================
+\section{The \reader{} Reader}\label{sec:reader}
+\NOTE{This is the model contribution. Credit the base model in the first sentence. Say what
+was trained, on what, how long, on which hardware, and what it costs to serve.}
+
+\reader{} is fine-tuned from Qwen3.5-2B \cite{qwen35} (Apache-2.0) with 16-bit LoRA
+\cite{hu2022lora} using Unsloth \cite{unsloth} on a single free Kaggle T4. It reads a question
+and three numbered passages and returns a cited answer (``\dots [1].'') or the fixed refusal
+\emph{``The provided passages do not contain the answer.''} The adapter is merged and exported to
+GGUF Q4\_K\_M (about 1.3\,GB) and served by llama.cpp \cite{llamacpp}.
+
+\begin{table}[!t]
+\caption{\reader{} training rounds. Each round continues from the previous LoRA adapter.}\label{tab:rounds}
+\centering
+{\footnotesize\begin{tabular}{@{}lp{3.6cm}rr@{}}
+\toprule
+Round & Data & Examples & Time (T4) \\
+\midrule
+1 & SQuAD 2.0, HotpotQA, own corpus; short extractive spans + refusals & 17{,}669 & $\approx$3\,h \\
+2 & + Dolly-15k (closed QA, extraction, summaries), replay of round 1 & 6{,}860 & 41\,min \\
+3 & teacher answers from Qwen3.5-9B, filtered; refusals kept & \TBD{n} & \TBD{t} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+% SRC: backend/training/README.md, memory notes 2026-11-18 / 2026-12-04
+
+\begin{table}[!t]
+\caption{\reader{} on 600 held-out questions (300 SQuAD~2.0 dev, 300 HotpotQA validation).}\label{tab:reader}
+\centering
+{\footnotesize\begin{tabular}{@{}lrrr@{}}
+\toprule
+Metric & R1 & R2 & R3 \\
+\midrule
+HotpotQA answer match & 0.69 & 0.66 & \TBD{} \\
+HotpotQA citation precision & 0.97 & 0.98 & \TBD{} \\
+SQuAD answer match (answerable) & 0.69 & 0.67 & \TBD{} \\
+SQuAD answerable, not refused & 0.96 & 0.90 & \TBD{} \\
+SQuAD unanswerable, refused & 0.78 & 0.79 & \TBD{} \\
+Median latency (s, Vulkan iGPU) & 0.26 & 0.27 & \TBD{} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+% SRC: data/results/reader_r1_dev600.json, reader_r2_dev600.json
+
+Serving throughput on the test machine (llama.cpp, Q4\_K\_M): 3{,}910 prompt tokens/s and
+127 generated tokens/s on the Radeon 8060S iGPU through Vulkan, against 438 and 41 on the CPU.
+\NOTE{Round 3 paragraph: teacher prompt, the five filter rules in sft.check\_teacher\_answer,
+kept/discarded counts, and the trade-off (longer answers vs. EM). Credit Qwen3.5-9B.}
+
+% =============================================================================
+\section{Verified NCM Summaries}\label{sec:ncm}
+NCM \cite{ncm} generates text coarse to fine in parallel. Its released XSum checkpoint writes a
+one-sentence summary ($\leq$48 tokens) of the first 512 tokens of a document and takes no
+question, so it cannot answer questions or cite. We use it only for overview requests
+(``what is this document about?''), detected by a pattern. Because it was trained on BBC news, it
+can invent facts on other text; its summary is shown only if (i) at least 80\% of its content
+words occur in the passages and (ii) \jev{} scores it supported with probability $\geq0.8$.
+Otherwise \reader{} writes the summary. NCM runs in a separate process and environment.
+\TBD{share of NCM summaries accepted on the own corpus; NCM vs.\ \reader{} on summaries (speed, ROUGE).}
+
+% =============================================================================
+\section{Ingestion and Security}\label{sec:ingest}
+Files (PDF, DOCX, PPTX, HTML, TXT, MD, CSV, XLSX, images) are parsed into typed blocks.
+Five checks run before indexing: tiny fonts ($<6$\,pt), near-white text, prompt-injection
+patterns, metadata removal, and an embedding outlier test against the document centroid.
+Flagged blocks are quarantined and logged. Contextual proposition chunking (CPC) stores each
+sentence with its heading and neighbours; tables, code and figures stay atomic.
+\TBD{security benchmark: recall/precision of planted blocks, false quarantine, attack success
+(the Security section of the benchmark is not run yet).}
+
+% =============================================================================
+\section{Experimental Setup}\label{sec:setup}
+\NOTE{Enough detail to reproduce: data, systems, metrics, hardware, versions, seeds.}
+
+\textbf{Data.} 610 questions: 300 sampled from SQuAD~2.0 dev \cite{rajpurkar2018squad2}
+(answerable and unanswerable), 300 from HotpotQA validation in the distractor setting
+\cite{yang2018hotpotqa}, and 10 questions on our own corpus. One index holds every paragraph of
+the sampled SQuAD articles, the ten distractor paragraphs of each HotpotQA question and the seed
+corpus: 4{,}205 passages. Sampling seed 5.
+% SRC: scripts/benchmark.py; data/bench/questions.jsonl, corpus.jsonl
+
+\textbf{Systems.} All use the same index, \reader{} and hardware:
+\emph{Reader only} (closed book); \emph{Always retrieve} (top-5, one answer, no gate);
+\emph{\method{} (rules)} (full pipeline, rule gate); \emph{\method{}} (full pipeline, \jev{} gate).
+\TBD{decide whether to add FLARE / Self-RAG re-implementations or state why not.}
+
+\textbf{Metrics.} EM and token F1 with the official SQuAD/HotpotQA normalisation; refusal rates;
+citation precision; AUROC, ECE (10 bins) and Brier score of $\C$ on first drafts; accuracy at
+coverage; retrievals, model calls, tokens, latency.
+
+\textbf{Hardware and software.} Table~\ref{tab:platform}. Decoding is greedy except SCS samples
+(temperature 0.7).
+
+\begin{table}[!t]
+\caption{Platform and software.}\label{tab:platform}
+\centering
+{\footnotesize\begin{tabular}{@{}ll@{}}
+\toprule
+Component & Value \\
+\midrule
+CPU / GPU & AMD Ryzen AI Max+ 392 (12C/24T) / Radeon 8060S iGPU \\
+Memory, OS & 32\,GB, Windows 11 \\
+Reader runtime & llama.cpp \VERIFY{build b12503}, Vulkan, Q4\_K\_M \\
+Router & \jev{} in-process on CPU, \VERIFY{0.8B text checkpoint, commit dac39c0} \\
+Storage & LanceDB \VERIFY{0.41.0} \\
+API / UI & FastAPI + SSE / Next.js 15, React 19 \\
+Tests & 167 automated tests \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+% =============================================================================
+\section{Results}\label{sec:results}
+\NOTE{Lead each subsection with the claim, then the table. Bold the best value per row.
+Report what did NOT work (gate rarely accepts, verify changes nothing) -- it is the honest part
+and reviewers will find it anyway.}
+
+\subsection{Answer quality}
+\begin{table}[!t]
+\caption{Answer quality on 610 questions. Best per row in bold.}\label{tab:accuracy}
+\centering
+{\footnotesize\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Metric & Reader & Always & Rules & \method{} \\
+\midrule
+SQuAD~2.0 EM & 25.3 & 67.7 & \textbf{70.7} & 70.3 \\
+SQuAD~2.0 F1 & 29.0 & 70.6 & \textbf{73.6} & 73.2 \\
+HotpotQA EM & 3.0 & \textbf{36.0} & \textbf{36.0} & \textbf{36.0} \\
+HotpotQA F1 & 9.9 & \textbf{44.6} & 44.5 & 44.5 \\
+Own corpus acc. (n=10) & 0.0 & \textbf{70.0} & 60.0 & 60.0 \\
+Citation precision & -- & 73.1 & \textbf{74.5} & 74.4 \\
+Unanswerable refused $\uparrow$ & 51.0 & 69.8 & \textbf{75.8} & 75.2 \\
+Answerable refused $\downarrow$ & 16.1 & \textbf{7.2} & 11.5 & 11.5 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+% SRC: data/bench/metrics.json "accuracy"
+\TBD{interpretation; add 95\% bootstrap intervals -- differences of 2--3 points on 300
+questions may not be significant.}
+
+\subsection{Cost}
+\begin{table}[!t]
+\caption{Cost per question (means unless stated).}\label{tab:cost}
+\centering
+{\footnotesize\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Metric & Reader & Always & Rules & \method{} \\
+\midrule
+Retrievals & 0.00 & 1.00 & 1.45 & 1.11 \\
+Model calls & 1.00 & 1.00 & 3.86 & 2.83 \\
+Tokens generated & 28.8 & 8.6 & 38.2 & 28.8 \\
+TTFT median (s) & 0.15 & 0.56 & 0.48 & 0.52 \\
+Latency median (s) & 0.41 & 0.66 & 1.41 & 1.86 \\
+Latency p95 (s) & 0.97 & 0.90 & 3.49 & 5.33 \\
+Hit budget (\%) & 0.0 & 0.0 & 40.0 & 6.4 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+% SRC: data/bench/metrics.json "efficiency"
+
+\subsection{Calibration of $\C$}
+On the 474 first drafts that were not refusals (base accuracy 49.4\%), $\C$ reaches AUROC 0.699,
+ECE 0.057 and Brier 0.223. Keeping the 50\% most confident drafts gives 64.6\% accuracy, 80\% gives
+57.0\% (Fig.~\ref{fig:reliability}).
+% SRC: metrics.json "calibration", "reliability"
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth, height=5.4cm, xmin=0, xmax=1, ymin=0, ymax=1,
+  xlabel={mean confidence $\C$ in bin}, ylabel={accuracy}, grid=major,
+  legend pos=north west, legend style={font=\scriptsize}, tick label style={font=\scriptsize},
+  label style={font=\footnotesize}]
+\addplot[dashed, gray] coordinates {(0,0) (1,1)};
+\addlegendentry{perfect calibration}
+\addplot[mark=*, thick, blue!70!black] coordinates {
+ (0.1439,0.0) (0.2614,0.0435) (0.3577,0.3259) (0.4459,0.48) (0.5528,0.619)
+ (0.6507,0.5844) (0.7441,0.6947) (0.8183,0.6)};
+\addlegendentry{\method{} first drafts (n=474)}
+\end{axis}
+\end{tikzpicture}
+\caption{Reliability of $\C$ (10 equal-width bins; empty bins omitted; the 0.1--0.2 and
+0.8--0.9 bins hold 1 and 5 drafts).}
+\label{fig:reliability}
+\end{figure}
+
+\subsection{Signal analysis}
+\begin{table}[!t]
+\caption{Each signal on first drafts. AUROC alone and AUROC of $\C$ without the signal.}\label{tab:signals}
+\centering
+{\footnotesize\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & TC & SCS & GRD & RSG \\
+\midrule
+Mean, right answers & 0.913 & 0.436 & 0.927 & 0.073 \\
+Mean, wrong answers & 0.839 & 0.272 & 0.898 & 0.065 \\
+AUROC alone & \textbf{0.709} & 0.643 & 0.521 & 0.548 \\
+AUROC of $\C$ without it & 0.666 & 0.712 & 0.688 & 0.697 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+% SRC: metrics.json "signals"
+\NOTE{Key point: token confidence carries $\C$; removing SCS \emph{raises} AUROC (0.712 > 0.699),
+so the weights should be refitted (scripts/fit\_weights.py). Grounding and RSG are near chance
+alone. Discuss honestly.}
+
+\subsection{Gate behaviour}
+\begin{table}[!t]
+\caption{First gate decision per answer (\method{} run).}\label{tab:gate}
+\centering
+{\footnotesize\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & Accept & Re-ret. & Verify & Regen. \\
+\midrule
+Share of questions & 0.0 & 0.0 & 66.7 & 11.0 \\
+First-draft accuracy & -- & -- & 55.0 & 14.9 \\
+Final accuracy & -- & -- & 55.0 & 26.9 \\
+Wrong drafts fixed & -- & -- & 0.0 & 22.8 \\
+Right drafts broken & -- & -- & 0.0 & 50.0 \\
+Agrees with rule gate & -- & -- & 46.9 & 100 \\
+Gate time, median (ms) & -- & -- & 805 & 793 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+% SRC: metrics.json "gate"; 77.7% of questions reached the gate (refusals do not)
+With thresholds set before \reader{} existed, only 1.5\% of drafts clear $\theta_h$, so nothing is
+accepted. Verification leaves accuracy unchanged because answers are short (0.45 checkable
+claims per answer); regeneration lifts its band from 14.9\% to 26.9\%.
+\TBD{re-run after threshold re-tuning; expected to be the paper's main result.}
+
+\subsection{Retrieval}
+\begin{table}[!t]
+\caption{Retrieval on 451 answerable questions with gold passages.}\label{tab:retrieval}
+\centering
+{\footnotesize\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & BM25 & Dense & Hyb.\ 0.2 & Hyb.\ 0.5 \\
+\midrule
+Recall@1 & \textbf{78.7} & 39.7 & 68.5 & 54.5 \\
+Recall@5 & 93.3 & 56.1 & \textbf{93.6} & 89.4 \\
+MRR@5 & \textbf{0.848} & 0.458 & 0.787 & 0.684 \\
+Median time (ms) & 365 & 341 & 337 & 323 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+% SRC: data/bench/retrieval.json
+
+\subsection{Threshold learning}
+\TBD{Table from metrics.json "learning": 150 held-out drafts, 324 labels replayed. The accepted
+share falls to 0 after 200 labels -- explain, or re-run after re-tuning.}
+
+\subsection{NCM summaries}
+On 200 XSum test articles NCM reaches ROUGE-1/2/L of 0.341/0.124/0.275.
+\VERIFY{speed: the feasibility spike measured 2.88\,s/sample, the 200-sample run logged
+23.5\,s/sample -- find out why before quoting either.}
+% SRC: data/results/ncm_xsum_200.log
+
+% =============================================================================
+\section{Discussion}\label{sec:discussion}
+\NOTE{3--4 transferable lessons, each backed by a table: (1) check a signal's numerical
+stability before interpreting it (entropy collapse); (2) an unavailable checker must mean
+"unchecked", not "unsupported"; (3) with a weak embedder, lexical retrieval dominates;
+(4) a learned router is cheaper than rules at equal accuracy (Table~\ref{tab:cost}); (5) thresholds
+must be re-tuned whenever the reader changes.}
+
+% =============================================================================
+\section{Limitations}\label{sec:limits}
+\begin{itemize}
+\item Thresholds were not tuned for \reader{}; the gate never accepted in the main run.
+\item Grounding is lexical and cannot detect a false claim that reuses document vocabulary.
+\item The dense embedder is a hashing model with no learned semantics.
+\item One machine, one OS; 300 questions per dataset; no confidence intervals yet.
+\item No re-implemented adaptive-RAG baselines (FLARE, DRAGIN, Self-RAG).
+\item Verification precision/recall and the security benchmark need hand labels and are not reported.
+\item NCM's checkpoint is news-only and summarises only the first 512 tokens.
+\end{itemize}
+
+% =============================================================================
+\section{Conclusion}\label{sec:conclusion}
+\TBD{Restate the problem, the method, the three strongest numbers and the next step, in one
+paragraph. No new claims.}
+
+% =============================================================================
+\section*{Model and Data Licences}
+\begin{table}[!h]
+\centering
+{\footnotesize\begin{tabular}{@{}lll@{}}
+\toprule
+Asset & Role & Licence \\
+\midrule
+Qwen3.5-2B & base of \reader{} & Apache-2.0 \\
+Qwen3.5-9B & round-3 teacher & Apache-2.0 \\
+\jev{} & gate, claim checks & code MIT, weights Apache-2.0 \\
+NCM & overview summaries & MIT \\
+SQuAD 2.0, HotpotQA & training, evaluation & CC BY-SA 4.0 \\
+Dolly-15k & training (round 2) & CC BY-SA 3.0 \\
+XSum & NCM evaluation & \VERIFY{licence} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section*{Acknowledgment}
+\TBD{guide, department, compute (Kaggle).}
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
