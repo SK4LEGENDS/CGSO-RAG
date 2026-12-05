@@ -36,8 +36,15 @@ export function SiteHeader() {
   const menuPanelRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
 
+  // True while the header sits over a dark hero (an element marked data-hero).
+  const [overHero, setOverHero] = useState(false);
+
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 8);
+    const onScroll = () => {
+      setScrolled(window.scrollY > 8);
+      const hero = document.querySelector("[data-hero]");
+      setOverHero(Boolean(hero && hero.getBoundingClientRect().bottom > 68));
+    };
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
@@ -110,11 +117,17 @@ export function SiteHeader() {
 
   return (
     <header
+      // Over the dark hero the header swaps to the dark tokens, so its text and logo stay legible.
+      data-theme={overHero ? "dark" : undefined}
       className={cn(
         "sticky top-0 z-50 transition-[background-color,border-color,box-shadow] duration-300",
-        scrolled
-          ? "border-b border-navy/10 bg-cream/85 shadow-[0_10px_30px_-26px_rgba(20,33,61,0.8)] backdrop-blur-xl"
-          : "border-b border-transparent bg-cream/40 backdrop-blur-sm",
+        overHero
+          ? scrolled
+            ? "border-b border-navy/10 bg-[#0b1322]/70 backdrop-blur-xl"
+            : "border-b border-transparent bg-transparent"
+          : scrolled
+            ? "border-b border-navy/10 bg-cream/85 shadow-[0_10px_30px_-26px_rgba(20,33,61,0.8)] backdrop-blur-xl"
+            : "border-b border-transparent bg-cream/40 backdrop-blur-sm",
       )}
     >
       <div className="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-6 px-5 sm:px-8">
@@ -164,6 +177,7 @@ export function SiteHeader() {
 
                 {accountOpen ? (
                   <div
+                    data-theme="light"
                     role="menu"
                     aria-label="Account"
                     className="absolute right-0 top-[calc(100%+10px)] w-60 overflow-hidden rounded-2xl border border-bone bg-surface p-1.5 shadow-panel"
@@ -234,7 +248,7 @@ export function SiteHeader() {
       </div>
 
       {menuOpen ? (
-        <div className="fixed inset-0 z-[60] lg:hidden">
+        <div data-theme="light" className="fixed inset-0 z-[60] lg:hidden">
           <button
             type="button"
             aria-label="Close menu"

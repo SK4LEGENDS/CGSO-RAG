@@ -116,6 +116,21 @@
   color: #e9e4d8;
 }
 
+/* The hero's ember wave drifts slowly; reduced motion stops it (see the rule at the end). */
+.hero-wave {
+  animation: hero-drift 18s ease-in-out infinite alternate;
+  transform-origin: 70% 100%;
+}
+
+@keyframes hero-drift {
+  from {
+    transform: translateX(0) scaleY(1);
+  }
+  to {
+    transform: translateX(-4%) scaleY(1.08);
+  }
+}
+
 @keyframes reveal {
   from {
     opacity: 0;

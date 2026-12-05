@@ -1,149 +1,209 @@
-import Link from "next/link";
-import { ArrowRight, Check, Gauge, Sparkles } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+"use client";
 
-const SIGNALS = [
-  { label: "TC", name: "Token confidence", value: 0.91 },
-  { label: "SCS", name: "Self-consistency", value: 0.84 },
-  { label: "RSG", name: "Retrieval gap", value: 0.79 },
+import Link from "next/link";
+import { motion, useReducedMotion, type Variants } from "framer-motion";
+import { ArrowRight, Gauge, GitBranch, ShieldCheck } from "lucide-react";
+import { useAuth } from "@/context/auth-context";
+import { buttonVariants } from "@/components/ui/button";
+
+/*
+ * Full-bleed dark hero, adapted from the "Hero 37" layout: a staggered, de-blurring headline on
+ * the left, a quiet stats row and a tagline along the bottom, and a slow ember glow behind it.
+ * The glow is drawn in CSS in Pluto's coral (no remote image), and the site header sits on top
+ * of the hero in its dark variant (see SiteHeader and the data-hero attribute).
+ */
+
+const spring = (damping: number, stiffness: number, extra: object = {}) => ({
+  type: "spring" as const,
+  damping,
+  stiffness,
+  ...extra,
+});
+
+const glow: Variants = {
+  hidden: { opacity: 0, scale: 1.06 },
+  show: { opacity: 1, scale: 1, transition: { duration: 1.8, ease: [0.22, 1, 0.36, 1] } },
+};
+
+const eyebrow: Variants = {
+  hidden: { opacity: 0, y: -10, filter: "blur(6px)" },
+  show: { opacity: 1, y: 0, filter: "blur(0px)", transition: spring(22, 160, { delay: 0.2 }) },
+};
+
+const headline: Variants = {
+  hidden: { opacity: 0 },
+  show: { opacity: 1, transition: { staggerChildren: 0.16, delayChildren: 0.35 } },
+};
+
+const headlineLine: Variants = {
+  hidden: { opacity: 0, y: 52, filter: "blur(18px)" },
+  show: { opacity: 1, y: 0, filter: "blur(0px)", transition: spring(28, 78, { mass: 1.3 }) },
+};
+
+const rise = (delay: number, distance = 20): Variants => ({
+  hidden: { opacity: 0, y: distance, filter: "blur(6px)" },
+  show: { opacity: 1, y: 0, filter: "blur(0px)", transition: spring(26, 105, { delay }) },
+});
+
+const stats: Variants = {
+  hidden: { opacity: 0 },
+  show: { opacity: 1, transition: { staggerChildren: 0.12, delayChildren: 1.4 } },
+};
+
+const stat: Variants = {
+  hidden: { opacity: 0, y: 22, filter: "blur(7px)" },
+  show: { opacity: 1, y: 0, filter: "blur(0px)", transition: spring(24, 100) },
+};
+
+const tagline: Variants = {
+  hidden: { opacity: 0, x: 18, filter: "blur(5px)" },
+  show: { opacity: 1, x: 0, filter: "blur(0px)", transition: spring(24, 100, { delay: 1.6 }) },
+};
+
+const STATS = [
+  { icon: Gauge, value: "3 signals", label: "scored on every answer" },
+  { icon: GitBranch, value: "4 recovery paths", label: "picked by the gate" },
+  { icon: ShieldCheck, value: "1 decision gate", label: "acts on every answer" },
 ];
 
-function ConfidencePreview() {
-  const score = 0.87;
-  const circumference = 2 * Math.PI * 54;
-
+/** The ember glow: layered gradients plus a blurred wave, all in the brand's coral and amber. */
+function Glow() {
   return (
-    <Card className="relative overflow-hidden p-6 shadow-panel sm:p-7">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-16 -top-16 size-52 rounded-full bg-coral/10 blur-3xl"
-      />
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
-          <Gauge aria-hidden="true" className="size-3.5" />
-          Composite confidence
-        </div>
-        <Badge variant="accept">
-          <Check aria-hidden="true" className="size-3" />
-          Accept
-        </Badge>
-      </div>
-
-      <div className="mt-5 flex items-center gap-6">
-        <div className="relative size-[132px] shrink-0">
-          <svg viewBox="0 0 128 128" className="size-full -rotate-90" aria-hidden="true">
-            <circle cx="64" cy="64" r="54" fill="none" stroke="rgba(20,33,61,0.08)" strokeWidth="9" />
-            <circle
-              cx="64"
-              cy="64"
-              r="54"
-              fill="none"
-              stroke="#2E7D5B"
-              strokeWidth="9"
-              strokeLinecap="round"
-              strokeDasharray={`${circumference * score} ${circumference}`}
-            />
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <span className="font-mono text-2xl font-medium tracking-tight text-navy">0.87</span>
-            <span className="text-[10px] uppercase tracking-wider text-ink-muted">C score</span>
-          </div>
-        </div>
-
-        <dl className="min-w-0 flex-1 space-y-3">
-          {SIGNALS.map((signal) => (
-            <div key={signal.label}>
-              <div className="flex items-baseline justify-between gap-2">
-                <dt className="truncate text-xs text-navy/80">
-                  <span className="font-mono text-[11px] text-coral-deep">{signal.label}</span>{" "}
-                  {signal.name}
-                </dt>
-                <dd className="font-mono text-[11px] text-ink-muted">{signal.value.toFixed(2)}</dd>
-              </div>
-              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-navy/[0.07]">
-                <div
-                  className="h-full rounded-full bg-navy/75"
-                  style={{ width: `${signal.value * 100}%` }}
-                />
-              </div>
-            </div>
-          ))}
-        </dl>
-      </div>
-
-      <div className="mt-6 flex items-center justify-between gap-3 rounded-xl bg-cream-deep/70 px-3.5 py-2.5">
-        <div className="min-w-0">
-          <p className="text-[11px] uppercase tracking-wide text-ink-muted">Gate decision</p>
-          <p className="truncate text-sm font-medium text-navy">Accept — no re-retrieval</p>
-        </div>
-        <span className="shrink-0 rounded-full bg-accept px-2.5 py-1 font-mono text-[10px] font-medium text-cream">
-          θ_high 0.80
-        </span>
-      </div>
-    </Card>
+    <div aria-hidden="true" className="absolute inset-0">
+      <div className="absolute inset-0 bg-[radial-gradient(120%_80%_at_80%_115%,rgba(255,107,91,0.55),transparent_60%)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(55%_45%_at_95%_95%,rgba(255,170,95,0.45),transparent_70%)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(60%_50%_at_10%_110%,rgba(232,85,69,0.35),transparent_70%)]" />
+      <svg
+        className="hero-wave absolute inset-x-[-10%] bottom-[-6%] h-[62%] w-[120%] blur-[38px]"
+        viewBox="0 0 1200 500"
+        preserveAspectRatio="none"
+      >
+        <defs>
+          <linearGradient id="hero-wave-fill" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#e85545" stopOpacity="0.15" />
+            <stop offset="45%" stopColor="#ff6b5b" stopOpacity="0.85" />
+            <stop offset="100%" stopColor="#ffb36b" stopOpacity="0.9" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M0 360 C 220 250, 420 420, 640 300 S 1000 120, 1200 210 L 1200 500 L 0 500 Z"
+          fill="url(#hero-wave-fill)"
+        />
+        <path
+          d="M0 430 C 260 340, 480 470, 720 380 S 1040 260, 1200 300 L 1200 500 L 0 500 Z"
+          fill="#ff6b5b"
+          fillOpacity="0.45"
+        />
+      </svg>
+      {/* Keeps the headline readable where the glow is brightest. */}
+      <div className="absolute inset-0 bg-gradient-to-b from-[#0b1322]/40 via-transparent to-[#0b1322]/30" />
+    </div>
   );
 }
 
 export function Hero() {
+  const { user } = useAuth();
+  const reduceMotion = useReducedMotion();
+  // Reduced motion: render the final state straight away, no blur or travel.
+  const initial = reduceMotion ? false : "hidden";
+
   return (
-    <section className="relative overflow-hidden">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 paper-grid opacity-70 [mask-image:radial-gradient(70%_60%_at_50%_20%,black,transparent)]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-40 -top-32 size-[34rem] rounded-full bg-coral/10 blur-[120px]"
-      />
+    <section
+      data-hero
+      data-theme="dark"
+      aria-labelledby="hero-heading"
+      className="relative -mt-[68px] flex min-h-[100svh] flex-col overflow-hidden bg-[#0b1322] text-navy"
+    >
+      <motion.div variants={glow} initial={initial} animate="show" className="pointer-events-none absolute inset-0 will-change-transform">
+        <Glow />
+      </motion.div>
 
-      <div className="relative mx-auto grid max-w-7xl items-center gap-14 px-5 pb-16 pt-14 sm:px-8 sm:pt-20 lg:grid-cols-[1.05fr_0.95fr] lg:gap-16 lg:pb-24 lg:pt-24">
-        <div>
-          <Badge className="mb-6 bg-coral/12">
-            <Sparkles aria-hidden="true" className="size-3" />
+      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col justify-between px-5 pb-10 pt-[calc(68px+3.5rem)] sm:px-8 sm:pt-[calc(68px+4.5rem)] lg:pb-14 lg:pt-[calc(68px+5.5rem)]">
+        <div className="flex max-w-3xl flex-col items-start">
+          <motion.p
+            variants={eyebrow}
+            initial={initial}
+            animate="show"
+            className="inline-flex items-center gap-2 rounded-full border border-navy/15 bg-navy/[0.06] px-3 py-1 font-mono text-[11px] uppercase tracking-[0.16em] text-navy/80 backdrop-blur"
+          >
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-coral shadow-[0_0_10px_2px_rgba(255,107,91,0.7)]" />
             Confidence-gated RAG
-          </Badge>
+          </motion.p>
 
-          <h1 className="text-[2.6rem] font-semibold leading-[1.04] tracking-tight text-navy sm:text-6xl lg:text-[4.1rem]">
-            Retrieve only <br className="hidden sm:block" />
-            when it <span className="text-gradient-warm">actually matters.</span>
-          </h1>
+          <motion.h1
+            id="hero-heading"
+            variants={headline}
+            initial={initial}
+            animate="show"
+            className="mt-6 font-display text-[2.9rem] font-medium leading-[1.02] tracking-[-0.03em] text-navy sm:text-[4rem] lg:text-[5rem] 2xl:text-[6.25rem]"
+          >
+            <motion.span variants={headlineLine} className="block will-change-transform">
+              Retrieve only
+            </motion.span>
+            <motion.span variants={headlineLine} className="block will-change-transform">
+              when it <span className="text-gradient-warm">matters.</span>
+            </motion.span>
+          </motion.h1>
 
-          <p className="mt-6 max-w-xl text-base leading-relaxed text-navy/70 sm:text-[17px]">
-            Most RAG systems fetch documents for every question. This one classifies the query
-            first, scores its own answer confidence from three independent signals, and only then
-            decides whether to accept, retrieve more, verify claims, or start over.
-          </p>
+          <motion.p
+            variants={rise(0.95)}
+            initial={initial}
+            animate="show"
+            className="mt-6 max-w-[34rem] text-[15px] leading-[1.7] text-navy/70 sm:text-base 2xl:text-lg"
+          >
+            Pluto classifies each question, scores its own answer from three independent signals, and only then
+            decides: accept it, fetch more evidence, verify the claims, or start over.
+          </motion.p>
 
-          <div className="mt-9 flex flex-wrap items-center gap-3">
-            <Link href="/signup" className={buttonVariants({ size: "lg", className: "group gap-2" })}>
-              Get started
-              <ArrowRight
-                aria-hidden="true"
-                className="size-4 transition-transform group-hover:translate-x-0.5"
-              />
+          <motion.div variants={rise(1.18, 16)} initial={initial} animate="show" className="mt-9 flex flex-wrap items-center gap-3">
+            <Link
+              href={user ? "/chat" : "/signup"}
+              className={buttonVariants({
+                size: "lg",
+                className: "group gap-2 shadow-[0_10px_30px_-10px_rgba(255,107,91,0.8)] active:scale-[0.97]",
+              })}
+            >
+              {user ? "Open the workspace" : "Get started"}
+              <ArrowRight aria-hidden="true" className="size-4 transition-transform group-hover:translate-x-0.5" />
             </Link>
-            <Link href="#how-it-works" className={buttonVariants({ variant: "outline", size: "lg" })}>
+            <a
+              href="#how-it-works"
+              className={buttonVariants({
+                variant: "outline",
+                size: "lg",
+                className: "border-navy/25 bg-navy/[0.04] backdrop-blur hover:border-navy/45 hover:bg-navy/[0.08]",
+              })}
+            >
               See how it works
-            </Link>
-          </div>
-
-          <dl className="mt-10 flex flex-wrap gap-x-8 gap-y-3 border-t border-navy/10 pt-6">
-            {[
-              ["3", "confidence signals"],
-              ["4", "recovery paths"],
-              ["1", "decision gate"],
-            ].map(([value, label]) => (
-              <div key={label} className="flex items-baseline gap-2">
-                <dt className="font-mono text-lg font-medium text-navy">{value}</dt>
-                <dd className="text-xs text-ink-muted">{label}</dd>
-              </div>
-            ))}
-          </dl>
+            </a>
+          </motion.div>
         </div>
 
-        <ConfidencePreview />
+        <div className="mt-16 flex flex-col-reverse gap-8 sm:flex-row sm:items-end sm:justify-between">
+          <motion.dl variants={stats} initial={initial} animate="show" className="flex flex-wrap gap-x-10 gap-y-6 sm:gap-x-12">
+            {STATS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <motion.div key={item.value} variants={stat} className="flex flex-col gap-1.5 will-change-transform">
+                  <dt className="flex items-center gap-2 text-[1.05rem] font-semibold tracking-[-0.01em] text-navy">
+                    <Icon aria-hidden="true" className="size-4 text-coral" />
+                    {item.value}
+                  </dt>
+                  <dd className="ml-6 text-[13px] text-navy/55">{item.label}</dd>
+                </motion.div>
+              );
+            })}
+          </motion.dl>
+
+          <motion.p
+            variants={tagline}
+            initial={initial}
+            animate="show"
+            className="max-w-xs text-[15px] leading-[1.6] text-navy/85 sm:text-right"
+          >
+            Small models sound just as sure when they are wrong. Pluto checks before it answers.
+          </motion.p>
+        </div>
       </div>
     </section>
   );

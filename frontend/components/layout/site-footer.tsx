@@ -1,23 +1,17 @@
+"use client";
+
+import { useId } from "react";
 import Link from "next/link";
+import { motion, useReducedMotion, type Variants } from "framer-motion";
 import { ArrowUpRight } from "lucide-react";
-import { Logo } from "@/components/layout/logo";
-import { Badge } from "@/components/ui/badge";
+import { useAuth } from "@/context/auth-context";
+import { isRemoteEnabled } from "@/lib/chat/remote-engine";
 
-function GithubMark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
-      <path d="M12 .5C5.73.5.5 5.73.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.41-5.25 5.69.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.73 18.27.5 12 .5Z" />
-    </svg>
-  );
-}
-
-function LinkedinMark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
-      <path d="M20.45 20.45h-3.56v-5.57c0-1.33-.02-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.41v1.56h.05c.48-.9 1.63-1.85 3.36-1.85 3.6 0 4.27 2.37 4.27 5.45v6.29ZM5.34 7.43a2.06 2.06 0 1 1 0-4.13 2.06 2.06 0 0 1 0 4.13ZM7.12 20.45H3.56V9h3.56v11.45Z" />
-    </svg>
-  );
-}
+/*
+ * Site footer, adapted from the "Footer 21" layout: hatched side bands, a four-cell link row,
+ * a centred pitch with links either side, and the wordmark set huge in a tiled coral pattern.
+ * Colours come from Pluto's tokens; links with no destination yet are marked "soon".
+ */
 
 interface FooterLink {
   label: string;
@@ -25,149 +19,218 @@ interface FooterLink {
   external?: boolean;
 }
 
-const COLUMNS: { title: string; links: FooterLink[] }[] = [
-  {
-    title: "Product",
-    links: [
-      { label: "How it works", href: "/#how-it-works" },
-      { label: "Features", href: "/#features" },
-      { label: "Benchmarks", href: "/#benchmarks" },
-      { label: "Changelog" },
-    ],
-  },
-  {
-    title: "Research",
-    links: [
-      { label: "Paper" },
-      { label: "Architecture", href: "/#how-it-works" },
-      { label: "Evaluation" },
-      { label: "Reproducibility" },
-    ],
-  },
-  {
-    title: "Legal & contact",
-    links: [
-      { label: "Privacy", href: "/legal/privacy" },
-      { label: "Terms", href: "/legal/terms" },
-      { label: "Contact", href: "mailto:hello@pluto.dev" },
-    ],
-  },
+const TOP_LINKS: FooterLink[] = [
+  { label: "GitHub", href: "https://github.com", external: true },
+  { label: "LinkedIn", href: "https://www.linkedin.com", external: true },
+  { label: "Paper" },
+  { label: "Changelog" },
 ];
 
-export function SiteFooter() {
+const LEFT_LINKS: FooterLink[] = [
+  { label: "How it works", href: "/#how-it-works" },
+  { label: "Features", href: "/#features" },
+  { label: "Benchmarks", href: "/#benchmarks" },
+];
+
+const RIGHT_LINKS: FooterLink[] = [
+  { label: "Privacy", href: "/legal/privacy" },
+  { label: "Terms", href: "/legal/terms" },
+  { label: "Contact", href: "mailto:hello@pluto.dev" },
+];
+
+const container: Variants = {
+  hidden: { opacity: 0 },
+  visible: { opacity: 1, transition: { staggerChildren: 0.1, delayChildren: 0.05 } },
+};
+
+const rise: Variants = {
+  hidden: { opacity: 0, y: 20, filter: "blur(4px)" },
+  visible: { opacity: 1, y: 0, filter: "blur(0px)", transition: { type: "spring", duration: 0.6, bounce: 0 } },
+};
+
+const giant: Variants = {
+  hidden: { opacity: 0, y: 30, filter: "blur(8px)" },
+  visible: { opacity: 1, y: 0, filter: "blur(0px)", transition: { type: "spring", duration: 0.8, bounce: 0 } },
+};
+
+// Shades of the brand coral for the wordmark's 4×4 tile pattern.
+const TILE = [
+  ["#ff6b5b", "#e85545", "#ff8a7d", "#d9483a"],
+  ["#e85545", "#ff9a8c", "#ff6b5b", "#ff8a7d"],
+  ["#d9483a", "#ff6b5b", "#e85545", "#ff9a8c"],
+  ["#ff8a7d", "#d9483a", "#ff6b5b", "#e85545"],
+];
+
+const HATCH =
+  "hidden w-5 shrink-0 md:block bg-[repeating-linear-gradient(-45deg,transparent,transparent_6px,var(--color-bone)_6px,var(--color-bone)_7px)]";
+
+const linkText = "text-[12px] uppercase tracking-[0.18em] md:text-[13px]";
+
+function FooterAnchor({ link, className }: { link: FooterLink; className: string }) {
+  if (!link.href) {
+    return (
+      <span className={`${className} cursor-default text-navy/35`}>
+        {link.label}
+        <span className="ml-2 rounded-full border border-navy/15 px-1.5 py-0.5 align-middle text-[10px] tracking-wider">
+          soon
+        </span>
+      </span>
+    );
+  }
+  if (link.external || link.href.startsWith("mailto:")) {
+    return (
+      <a
+        href={link.href}
+        {...(link.external ? { target: "_blank", rel: "noreferrer" } : {})}
+        className={`${className} text-navy/60 transition-colors hover:text-navy`}
+      >
+        {link.label}
+      </a>
+    );
+  }
   return (
-    <footer className="relative mt-24 overflow-hidden bg-navy text-cream">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-[0.35] paper-grid"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -left-24 top-0 size-[22rem] rounded-full bg-coral/10 blur-[110px]"
-      />
+    <Link href={link.href} className={`${className} text-navy/60 transition-colors hover:text-navy`}>
+      {link.label}
+    </Link>
+  );
+}
 
-      <div className="relative mx-auto max-w-7xl px-5 pb-8 pt-16 sm:px-8">
-        <div className="grid gap-12 lg:grid-cols-[1.5fr_repeat(3,1fr)]">
-          <div className="max-w-sm">
-            <Logo tone="inverse" href="/" />
-            <p className="mt-5 text-sm leading-relaxed text-cream/65">
-              A confidence-gated retrieval system for small language models. It measures its own
-              certainty before it retrieves, then picks the recovery path that actually fits the
-              failure.
-            </p>
-            <div className="mt-6 flex flex-wrap items-center gap-2">
-              <Badge variant="outline" className="border-cream/20 text-cream/70">
-                VIT · Main Project
-              </Badge>
-              <Badge variant="outline" className="border-cream/20 text-cream/70">
-                2026
-              </Badge>
-            </div>
-          </div>
+export function SiteFooter() {
+  const { user } = useAuth();
+  const reduceMotion = useReducedMotion();
+  const patternId = `tile-${useId().replace(/:/g, "")}`;
+  const remote = isRemoteEnabled();
 
-          {COLUMNS.map((column) => (
-            <nav key={column.title} aria-label={column.title}>
-              <h2 className="font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-cream/45">
-                {column.title}
-              </h2>
-              <ul className="mt-4 space-y-2.5">
-                {column.links.map((link) => (
-                  <li key={link.label}>
-                    {link.href ? (
-                      link.external ? (
-                        <a
-                          href={link.href}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="group inline-flex items-center gap-1 text-sm text-cream/70 transition-colors hover:text-cream"
-                        >
-                          {link.label}
-                          <ArrowUpRight
-                            aria-hidden="true"
-                            className="size-3.5 opacity-0 transition-opacity group-hover:opacity-100"
-                          />
-                        </a>
-                      ) : (
-                        <Link
-                          href={link.href}
-                          className="text-sm text-cream/70 transition-colors hover:text-cream"
-                        >
-                          {link.label}
-                        </Link>
-                      )
-                    ) : (
-                      <span className="inline-flex items-center gap-2 text-sm text-cream/35">
-                        {link.label}
-                        <span className="rounded-full border border-cream/15 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-cream/35">
-                          soon
-                        </span>
-                      </span>
-                    )}
-                  </li>
+  return (
+    <motion.footer
+      variants={container}
+      initial={reduceMotion ? false : "hidden"}
+      whileInView="visible"
+      viewport={{ once: true, amount: 0.15 }}
+      className="relative mt-24 w-full overflow-hidden bg-cream-deep/60 text-navy"
+    >
+      <div className="mx-auto flex w-full max-w-[1440px]">
+        <div aria-hidden="true" className={HATCH} />
+
+        <div className="flex flex-1 flex-col">
+          <div className="w-full border-t border-bone" />
+
+          {/* Four-cell link row */}
+          <motion.nav
+            aria-label="Elsewhere"
+            variants={container}
+            className="grid grid-cols-2 border-b border-bone md:grid-cols-4"
+          >
+            {TOP_LINKS.map((link, index) => (
+              <motion.div
+                key={link.label}
+                variants={rise}
+                className={[
+                  "flex items-center justify-center border-bone py-8",
+                  index % 2 === 0 ? "border-r" : "md:border-r",
+                  index < 2 ? "border-b md:border-b-0" : "",
+                  index === TOP_LINKS.length - 1 ? "md:border-r-0" : "",
+                ].join(" ")}
+              >
+                {link.href ? (
+                  <a
+                    href={link.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`group inline-flex items-center gap-2 ${linkText} text-navy/50 transition-colors hover:text-navy`}
+                  >
+                    {link.label}
+                    <ArrowUpRight
+                      aria-hidden="true"
+                      className="size-3.5 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+                    />
+                    <span className="sr-only">(opens in a new tab)</span>
+                  </a>
+                ) : (
+                  <FooterAnchor link={link} className={linkText} />
+                )}
+              </motion.div>
+            ))}
+          </motion.nav>
+
+          {/* Pitch with links either side */}
+          <div className="grid grid-cols-1 items-center gap-10 border-b border-bone px-4 py-16 md:grid-cols-12 md:gap-4 md:px-8 md:py-24 lg:px-12">
+            <motion.nav aria-label="Product" variants={rise} className="flex justify-center md:col-span-3 md:justify-start">
+              <div className="flex flex-col gap-6 text-center md:text-left">
+                {LEFT_LINKS.map((link) => (
+                  <FooterAnchor key={link.label} link={link} className={linkText} />
                 ))}
-              </ul>
-            </nav>
-          ))}
-        </div>
+              </div>
+            </motion.nav>
 
-        <div className="mt-14 flex flex-col gap-5 border-t border-cream/12 pt-6 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-cream/50">
-            <span>© 2026 Pluto</span>
-            <span aria-hidden="true" className="text-cream/25">
-              /
-            </span>
-            <span className="font-mono text-[11px] text-cream/45">v2.0.0-alpha</span>
-            <span aria-hidden="true" className="text-cream/25">
-              /
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-[#5fd0a0]" />
-              Demo mode
-            </span>
+            <motion.div variants={rise} className="flex flex-col items-center gap-8 text-center md:col-span-6">
+              <p className="max-w-md text-balance font-display text-[19px] leading-relaxed text-navy/85 md:text-[22px]">
+                A confidence-gated retrieval system for small language models. It measures its own certainty before it
+                retrieves, then picks the recovery path that fits the failure.
+              </p>
+              <Link
+                href={user ? "/chat" : "/signup"}
+                className="rounded-full bg-coral px-8 py-3.5 text-[15px] font-semibold tracking-wide text-on-coral shadow-[0_10px_24px_-14px_rgba(255,107,91,0.9)] transition-colors hover:bg-coral-deep active:scale-[0.98]"
+              >
+                {user ? "Open the workspace" : "Get started"}
+              </Link>
+            </motion.div>
+
+            <motion.nav aria-label="Legal and contact" variants={rise} className="flex justify-center md:col-span-3 md:justify-end">
+              <div className="flex flex-col gap-6 text-center md:text-right">
+                {RIGHT_LINKS.map((link) => (
+                  <FooterAnchor key={link.label} link={link} className={linkText} />
+                ))}
+              </div>
+            </motion.nav>
           </div>
 
-          <div className="flex items-center gap-2">
-            <a
-              href="https://github.com"
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Pluto on GitHub"
-              className="flex size-9 items-center justify-center rounded-full border border-cream/15 text-cream/70 transition-colors hover:border-cream/30 hover:text-cream"
+          {/* Wordmark and fine print */}
+          <div className="flex flex-col items-center justify-center gap-8 px-4 pb-8 pt-10 md:px-8 lg:px-12">
+            <motion.div variants={giant} className="flex w-full max-w-[800px] justify-center">
+              <svg className="h-auto w-full select-none" viewBox="0 0 420 120" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Pluto">
+                <defs>
+                  <pattern id={patternId} x="0" y="0" width="16" height="16" patternUnits="userSpaceOnUse">
+                    {TILE.flatMap((row, y) =>
+                      row.map((fill, x) => <rect key={`${x}-${y}`} x={x * 4} y={y * 4} width="4" height="4" fill={fill} />),
+                    )}
+                  </pattern>
+                </defs>
+                <text
+                  x="50%"
+                  y="104"
+                  textAnchor="middle"
+                  fill={`url(#${patternId})`}
+                  fontSize="128"
+                  fontWeight="600"
+                  letterSpacing="-6"
+                  style={{ fontFamily: "var(--font-fraunces), Georgia, serif" }}
+                >
+                  Pluto
+                </text>
+              </svg>
+            </motion.div>
+
+            <motion.div
+              variants={rise}
+              className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-center text-[12px] text-ink-muted md:text-[13px]"
             >
-              <GithubMark className="size-4" />
-            </a>
-            <a
-              href="https://www.linkedin.com"
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Pluto on LinkedIn"
-              className="flex size-9 items-center justify-center rounded-full border border-cream/15 text-cream/70 transition-colors hover:border-cream/30 hover:text-cream"
-            >
-              <LinkedinMark className="size-4" />
-            </a>
+              <span>© 2026 Pluto</span>
+              <span aria-hidden="true">/</span>
+              <span>VIT · Main Project</span>
+              <span aria-hidden="true">/</span>
+              <span className="font-mono text-[11px]">v2.0.0-alpha</span>
+              <span aria-hidden="true">/</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-accept" />
+                {remote ? "Answers from the Pluto API" : "In-browser demo"}
+              </span>
+            </motion.div>
           </div>
         </div>
+
+        <div aria-hidden="true" className={HATCH} />
       </div>
-    </footer>
+    </motion.footer>
   );
 }
