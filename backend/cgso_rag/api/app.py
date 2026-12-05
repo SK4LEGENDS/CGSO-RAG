@@ -79,7 +79,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         yield
 
     app = FastAPI(
-        title="Pluto API",
+        title="CGSO-RAG API",
         version="2.0.0",
         description=(
             "Confidence-gated retrieval-augmented generation. The pipeline scores its own "
@@ -102,7 +102,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     @app.get("/", include_in_schema=False)
     async def index() -> dict:
         return {
-            "name": "pluto",
+            "name": "cgso-rag",
             "version": "2.0.0",
             "docs": "/docs",
             "endpoints": [

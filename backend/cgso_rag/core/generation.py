@@ -136,7 +136,7 @@ class MockLLM:
             r"^(why|how|what|who|when|where|which|explain|describe)\s+", "", question.strip(), flags=re.I
         )
         cleaned = re.sub(r"\s+", " ", cleaned).strip(" ?.")
-        return f"{cleaned} in the Pluto pipeline, with retrieved evidence"
+        return f"{cleaned} in the CGSO-RAG pipeline, with retrieved evidence"
 
     def _repair(self, request: GenerationRequest) -> str:
         claims = request.supported_claims

@@ -1,12 +1,12 @@
 @echo off
 rem ============================================================
-rem  Pluto 2.0 - stop everything start.bat launched
+rem  CGSO-RAG 2.0 - stop everything start.bat launched
 rem
 rem  Kills whatever listens on 8000 / 3000 and any leftover
 rem  Node process for this frontend (next dev keeps children).
 rem ============================================================
 setlocal EnableExtensions EnableDelayedExpansion
-title Pluto 2.0 - stop
+title CGSO-RAG 2.0 - stop
 
 echo.
 echo   Stopping CGSO-RAG...

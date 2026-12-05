@@ -1,4 +1,4 @@
-"""Persistence: one LanceDB database holds every table Pluto writes.
+"""Persistence: one LanceDB database holds every table CGSO-RAG writes.
 
 Tables (all under `storage.lancedb_path`):
 

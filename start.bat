@@ -1,6 +1,6 @@
 @echo off
 rem ============================================================
-rem  Pluto 2.0 - start the API and the web app
+rem  CGSO-RAG 2.0 - start the API and the web app
 rem
 rem  Usage:  start.bat                  start, then open the app
 rem          start.bat --no-browser     start without opening a tab
@@ -10,7 +10,7 @@ rem  Both services run in their own console windows.
 rem  Stop them with stop.bat.
 rem ============================================================
 setlocal EnableExtensions EnableDelayedExpansion
-title Pluto 2.0 - start
+title CGSO-RAG 2.0 - start
 cd /d "%~dp0"
 
 set "ROOT=%~dp0"
@@ -26,7 +26,7 @@ for %%A in (%*) do (
 )
 
 echo.
-echo   Pluto 2.0
+echo   CGSO-RAG 2.0
 echo   ============
 echo.
 
