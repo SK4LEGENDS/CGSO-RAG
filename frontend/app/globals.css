@@ -111,6 +111,53 @@
   color-scheme: light;
 }
 
+/*
+ * Chart tokens for the Bklit charts (components/charts/bklit), mapped onto the brand palette.
+ * Declared on every themed element so they follow light and dark.
+ */
+@theme inline {
+  --color-foreground: var(--color-navy);
+  --color-chart-line-primary: var(--chart-line-primary);
+  --color-chart-line-secondary: var(--chart-line-secondary);
+  --color-chart-brush-border: var(--chart-brush-border);
+  --color-chart-tooltip-background: var(--chart-tooltip-background);
+  --color-chart-tooltip-foreground: var(--chart-tooltip-foreground);
+  --color-chart-tooltip-muted: var(--chart-tooltip-muted);
+}
+
+:root,
+[data-theme] {
+  --chart-1: var(--color-coral);
+  --chart-2: color-mix(in oklab, var(--color-navy) 60%, transparent);
+  --chart-3: var(--color-verify);
+  --chart-4: var(--color-retrieve);
+  --chart-5: var(--color-accept);
+  --chart-positive: var(--color-accept);
+  --chart-negative: var(--color-danger);
+  --chart-background: var(--color-surface);
+  --chart-foreground: var(--color-navy);
+  --chart-foreground-muted: var(--color-ink-muted);
+  --chart-label: var(--color-ink-muted);
+  --chart-grid: var(--color-bone);
+  --chart-line-primary: var(--color-coral);
+  --chart-line-secondary: var(--color-navy);
+  --chart-crosshair: var(--color-navy);
+  --chart-brush-border: var(--color-bone);
+  --chart-tooltip-background: var(--color-surface);
+  --chart-tooltip-foreground: var(--color-navy);
+  --chart-tooltip-muted: var(--color-ink-muted);
+  --chart-marker-background: var(--color-cream);
+  --chart-marker-border: var(--color-bone);
+  --chart-marker-foreground: var(--color-navy);
+  --chart-marker-badge-background: var(--color-navy);
+  --chart-marker-badge-foreground: var(--color-cream);
+  --chart-indicator-color: var(--color-navy);
+  --chart-indicator-secondary-color: var(--color-surface);
+  --chart-segment-background: color-mix(in oklab, var(--color-navy) 8%, transparent);
+  --chart-segment-line: color-mix(in oklab, var(--color-navy) 25%, transparent);
+  --border: var(--color-bone);
+}
+
 [data-theme="dark"] .answer-prose pre {
   background: #070c16;
   color: #e9e4d8;

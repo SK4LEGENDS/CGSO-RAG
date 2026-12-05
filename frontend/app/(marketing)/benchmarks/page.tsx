@@ -5,7 +5,6 @@ import { cn } from "@/lib/cn";
 import { DocHero, DocSection } from "@/components/docs/doc-kit";
 import {
   BENCHMARK_META,
-  RELIABILITY,
   SECTIONS,
   metricValue,
   type MetricRow,
@@ -100,58 +99,6 @@ function MetricTable({ section }: { section: MetricSection }) {
   );
 }
 
-/** Accuracy against confidence for each bin of C; the diagonal is perfect calibration. */
-function ReliabilityChart() {
-  const bins = RELIABILITY.filter((bin) => bin.accuracy !== null);
-  const W = 480;
-  const H = 300;
-  const P = 50;
-  const x = (value: number) => P + value * (W - P - 12);
-  const y = (value: number) => H - P - value * (H - P - 12);
-  return (
-    <figure className="rounded-2xl border border-bone/90 bg-surface p-5">
-      <figcaption className="text-sm font-semibold text-navy">Reliability of C</figcaption>
-      <p className="mt-0.5 text-xs text-ink-muted">Bars: accuracy in each confidence bin. Diagonal: perfect calibration.</p>
-      <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 w-full" style={{ maxWidth: W * 1.35 }} role="img" aria-label={bins.length ? "Reliability diagram of the confidence score" : "Reliability diagram, awaiting data"}>
-        {[0, 0.25, 0.5, 0.75, 1].map((tick) => (
-          <g key={tick}>
-            <line x1={x(0)} x2={x(1)} y1={y(tick)} y2={y(tick)} className="stroke-bone" />
-            <text x={P - 6} y={y(tick) + 4} textAnchor="end" className="fill-ink-muted" fontSize={10}>
-              {tick.toFixed(2)}
-            </text>
-            <text x={x(tick)} y={H - P + 16} textAnchor="middle" className="fill-ink-muted" fontSize={10}>
-              {tick.toFixed(2)}
-            </text>
-          </g>
-        ))}
-        {bins.map((bin) => (
-          <rect
-            key={bin.range[0]}
-            x={x(bin.range[0]) + 2}
-            y={y(bin.accuracy ?? 0)}
-            width={x(bin.range[1]) - x(bin.range[0]) - 4}
-            height={y(0) - y(bin.accuracy ?? 0)}
-            rx={3}
-            className="fill-coral/70"
-          />
-        ))}
-        <line x1={x(0)} y1={y(0)} x2={x(1)} y2={y(1)} className="stroke-navy/50" strokeDasharray="5 4" />
-        <text x={W / 2 + 12} y={H - 4} textAnchor="middle" className="fill-ink-muted" fontSize={10}>
-          C (confidence)
-        </text>
-        <text x={12} y={H / 2 - 10} textAnchor="middle" className="fill-ink-muted" fontSize={10} transform={`rotate(-90 12 ${H / 2 - 10})`}>
-          accuracy
-        </text>
-        {bins.length === 0 ? (
-          <text x={W / 2 + 12} y={H / 2 - 10} textAnchor="middle" className="fill-ink-muted" fontSize={12}>
-            Awaiting the calibration run
-          </text>
-        ) : null}
-      </svg>
-    </figure>
-  );
-}
-
 export default function BenchmarksPage() {
   const statuses = SECTIONS.map(statusOf);
   const measured = statuses.filter((status) => status !== "awaiting").length;
@@ -222,14 +169,7 @@ export default function BenchmarksPage() {
             tone={index % 2 === 0 ? "tinted" : "default"}
           >
             <div className="space-y-6">
-              {section.id === "calibration" ? (
-                <div className="grid gap-6 lg:grid-cols-2">
-                  <ReliabilityChart />
-                  <SectionCharts id="calibration" />
-                </div>
-              ) : (
-                <SectionCharts id={section.id} />
-              )}
+              <SectionCharts id={section.id} />
               <MetricTable section={section} />
             </div>
           </DocSection>

@@ -295,7 +295,7 @@ export function StackedShare({ parts, label }: { parts: { name: string; value: n
         {parts.map((part) =>
           part.value > 0 ? (
             <span key={part.name} style={{ width: `${(part.value / total) * 100}%` }} className="flex items-center justify-center overflow-hidden">
-              {part.value / total >= 0.08 ? formatMetric(part.value / total, "%") : null}
+              {part.value / total >= 0.12 ? formatMetric(part.value / total, "%") : null}
             </span>
           ) : null,
         )}
@@ -558,5 +558,178 @@ export function StatTiles({ items }: { items: { label: string; value: string; hi
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * Calibration in one chart: answers per confidence bin as quiet bars (right axis), accuracy per bin
+ * as a line with points (left axis), and the diagonal of perfect calibration.
+ */
+export function ComposedCalibration({
+  bins,
+  label,
+  wide,
+}: {
+  bins: { range: [number, number]; meanConfidence?: number | null; accuracy: number | null; count: number | null }[];
+  label: string;
+  wide?: boolean;
+}) {
+  return <Responsive wide={wide} render={(width) => <ComposedCalibrationSvg width={width} bins={bins} label={label} />} />;
+}
+
+function ComposedCalibrationSvg({
+  width: W,
+  bins,
+  label,
+}: {
+  width: number;
+  bins: { range: [number, number]; meanConfidence?: number | null; accuracy: number | null; count: number | null }[];
+  label: string;
+}) {
+  const H = W > 600 ? 320 : 280;
+  const L = 48;
+  const R = 48;
+  const T = 14;
+  const B = 40;
+  const px = (value: number) => L + value * (W - L - R);
+  const py = (value: number) => H - B - value * (H - B - T);
+  const maxCount = Math.max(...bins.map((bin) => bin.count ?? 0), 1);
+  const countTop = Math.ceil((maxCount * 1.15) / 20) * 20;
+  const pc = (value: number) => H - B - (value / countTop) * (H - B - T);
+  const points = bins.filter((bin) => bin.accuracy !== null && (bin.count ?? 0) > 0);
+  const at = (bin: (typeof bins)[number]) => bin.meanConfidence ?? (bin.range[0] + bin.range[1]) / 2;
+  const path = points.map((bin, index) => `${index ? "L" : "M"}${px(at(bin))},${py(bin.accuracy as number)}`).join(" ");
+  return (
+    <svg {...svgProps(W, H, label)}>
+      {[0, 0.25, 0.5, 0.75, 1].map((tick) => (
+        <g key={tick}>
+          <line x1={L} x2={W - R} y1={py(tick)} y2={py(tick)} className="stroke-bone" strokeDasharray={tick === 0 ? undefined : "2 4"} />
+          <text x={L - 6} y={py(tick) + 4} textAnchor="end" className="fill-ink-muted" fontSize={10}>
+            {formatMetric(tick, "%")}
+          </text>
+          <text x={W - R + 6} y={pc(countTop * tick) + 4} className="fill-ink-muted" fontSize={10}>
+            {Math.round(countTop * tick)}
+          </text>
+          <text x={px(tick)} y={H - B + 16} textAnchor="middle" className="fill-ink-muted" fontSize={10}>
+            {tick.toFixed(2)}
+          </text>
+        </g>
+      ))}
+      {bins.map((bin) => {
+        const count = bin.count ?? 0;
+        if (count <= 0) return null;
+        const x0 = px(bin.range[0]) + 3;
+        const x1 = px(bin.range[1]) - 3;
+        return (
+          <rect key={bin.range[0]} x={x0} y={pc(count)} width={x1 - x0} height={pc(0) - pc(count)} rx={3} className="fill-navy/12">
+            <title>{`C ${bin.range[0].toFixed(1)}–${bin.range[1].toFixed(1)}: ${count} answers, ${formatMetric(bin.accuracy, "%")} right`}</title>
+          </rect>
+        );
+      })}
+      <line x1={px(0)} y1={py(0)} x2={px(1)} y2={py(1)} className="stroke-navy/45" strokeDasharray="5 4" />
+      <text x={px(0.97)} y={py(0.97) + 14} textAnchor="end" className="fill-navy/55" fontSize={10}>
+        perfect calibration
+      </text>
+      <path d={path} fill="none" className="stroke-coral" strokeWidth={2.5} strokeLinejoin="round" />
+      {points.map((bin) => {
+        const cx = px(at(bin));
+        const cy = py(bin.accuracy as number);
+        return (
+          <g key={bin.range[0]}>
+            <circle cx={cx} cy={cy} r={4.5} className="fill-surface stroke-coral" strokeWidth={2.5}>
+              <title>{`C ${bin.range[0].toFixed(1)}–${bin.range[1].toFixed(1)}: ${formatMetric(bin.accuracy, "%")} right of ${bin.count}`}</title>
+            </circle>
+            <text x={cx} y={cy - 10} textAnchor="middle" className="fill-navy/80 font-mono" fontSize={10}>
+              {formatMetric(bin.accuracy, "%")}
+            </text>
+          </g>
+        );
+      })}
+      <text x={(L + W - R) / 2} y={H - 4} textAnchor="middle" className="fill-ink-muted" fontSize={11}>
+        C (confidence of the first draft)
+      </text>
+      <text x={12} y={(H - B) / 2} textAnchor="middle" className="fill-ink-muted" fontSize={11} transform={`rotate(-90 12 ${(H - B) / 2})`}>
+        accuracy
+      </text>
+      <text x={W - 10} y={(H - B) / 2} textAnchor="middle" className="fill-ink-muted" fontSize={11} transform={`rotate(90 ${W - 10} ${(H - B) / 2})`}>
+        answers in the bin
+      </text>
+    </svg>
+  );
+}
+
+/**
+ * A grid of values coloured within each column: the deepest coral is the best row of that column.
+ * Columns marked lowerIsBetter invert the ranking, so deep always means good.
+ */
+export function Heatmap({
+  rows,
+  columns,
+  values,
+  unit = "%",
+  label,
+}: {
+  rows: string[];
+  columns: { label: string; lowerIsBetter?: boolean }[];
+  /** values[row][column] in 0..1; null cells show a dash. */
+  values: (number | null)[][];
+  unit?: Unit;
+  label: string;
+}) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[36rem] border-separate border-spacing-1 text-left text-xs" aria-label={label}>
+        <thead>
+          <tr>
+            <th scope="col" className="sr-only">
+              System
+            </th>
+            {columns.map((column) => (
+              <th key={column.label} scope="col" className="px-1 pb-1 text-center align-bottom font-medium leading-tight text-ink-muted">
+                {column.label}
+                {column.lowerIsBetter ? " ↓" : ""}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, r) => (
+            <tr key={row}>
+              <th scope="row" className="whitespace-nowrap pr-3 text-[13px] font-normal text-navy">
+                {row}
+              </th>
+              {columns.map((column, c) => {
+                const value = values[r]?.[c] ?? null;
+                // Colour ranks the systems within the column: deepest is the best of them.
+                const filled = values.map((row) => row[c]).filter((item): item is number => item !== null && item !== undefined);
+                const low = Math.min(...filled);
+                const high = Math.max(...filled);
+                const rank = value === null ? 0 : high > low ? (value - low) / (high - low) : 0.5;
+                const strength = column.lowerIsBetter ? 1 - rank : rank;
+                const pct = Math.round((0.1 + 0.9 * strength) * 100);
+                return (
+                  <td
+                    key={column.label}
+                    title={`${row} · ${column.label}: ${formatMetric(value, unit)}`}
+                    className={cn(
+                      "h-11 rounded-md text-center font-mono text-[12px] tabular-nums",
+                      value === null ? "bg-navy/[0.04] text-navy/30" : pct >= 55 ? "font-semibold text-navy-deep" : "text-navy",
+                    )}
+                    style={value === null ? undefined : { backgroundColor: `color-mix(in oklab, var(--color-coral) ${Math.round(pct * 0.85)}%, var(--color-surface))` }}
+                  >
+                    {formatMetric(value, unit)}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div aria-hidden="true" className="mt-2 flex items-center justify-end gap-2 text-[11px] text-ink-muted">
+        worst in column
+        <span className="h-2 w-24 rounded-full" style={{ background: "linear-gradient(to right, var(--color-surface), color-mix(in oklab, var(--color-coral) 85%, var(--color-surface)))" }} />
+        best
+      </div>
+    </div>
   );
 }

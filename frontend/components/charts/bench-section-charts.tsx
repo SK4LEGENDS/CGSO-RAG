@@ -3,11 +3,13 @@ import { ArrowDownRight, ArrowUpRight, Equal } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { AT_A_GLANCE, DEFAULT_THRESHOLDS, RELIABILITY, SECTIONS, metricValue, type MetricRow } from "@/content/benchmarks";
 import { formatMetric } from "@/lib/format-metric";
+import { FlowSankey, SystemsRadar, type FlowLink, type FlowNode } from "@/components/charts/bench-flow-charts";
 import {
   ChartCard,
+  ComposedCalibration,
   Dumbbell,
   GroupedBars,
-  Histogram,
+  Heatmap,
   Scatter,
   StackedShare,
   StatTiles,
@@ -85,6 +87,7 @@ export function AtAGlance() {
   } as const;
 
   return (
+    <div className="space-y-6">
     <div className="grid gap-6 lg:grid-cols-[1fr_17rem]">
       <div className="overflow-x-auto rounded-2xl border border-bone/90 bg-surface">
         <table className="w-full min-w-[34rem] border-collapse text-left text-sm">
@@ -141,6 +144,63 @@ export function AtAGlance() {
         </dl>
       </ChartCard>
     </div>
+    <SystemsProfile />
+    </div>
+  );
+}
+
+const RADAR_SYSTEMS = [
+  { name: "Always retrieve", color: "var(--chart-2)", column: 1 },
+  { name: "CGSO-RAG (rules)", color: "var(--color-verify)", column: 2 },
+  { name: "CGSO-RAG", color: "var(--color-coral)", column: 3 },
+];
+
+/** The three retrieving systems on one radar; every axis points outward for better. */
+function SystemsProfile() {
+  const value = (id: string, label: string, column: number) => rowOf(id, label).values[column];
+  const latency = rowOf("efficiency", "End-to-end latency (median)").values;
+  const fastest = Math.min(...RADAR_SYSTEMS.map((system) => latency[system.column] ?? Infinity));
+  const metrics = [
+    { key: "em", label: "SQuAD EM", get: (c: number) => value("accuracy", "SQuAD 2.0 exact match", c) },
+    { key: "f1", label: "SQuAD F1", get: (c: number) => value("accuracy", "SQuAD 2.0 token F1", c) },
+    { key: "hotpot", label: "HotpotQA F1", get: (c: number) => value("accuracy", "HotpotQA token F1", c) },
+    { key: "cite", label: "Citations", get: (c: number) => value("accuracy", "Citation precision", c) },
+    { key: "refuse", label: "Refuses unanswerable", get: (c: number) => value("accuracy", "Unanswerable questions refused", c) },
+    {
+      key: "keep",
+      label: "Answers answerable",
+      get: (c: number) => {
+        const wrong = value("accuracy", "Answerable questions wrongly refused", c);
+        return wrong === null ? null : 1 - wrong;
+      },
+    },
+    { key: "speed", label: "Speed", get: (c: number) => (latency[c] ? fastest / (latency[c] as number) : null) },
+  ];
+  if (!RADAR_SYSTEMS.every((system) => metrics.every((metric) => metric.get(system.column) !== null))) return null;
+  const series = RADAR_SYSTEMS.map((system) => ({
+    label: system.name,
+    color: system.color,
+    values: Object.fromEntries(metrics.map((metric) => [metric.key, Math.round((metric.get(system.column) as number) * 1000) / 10])),
+  }));
+  return (
+    <ChartCard title="Profile of each system" note="Outward is better on every axis. Speed is the fastest median latency divided by each system's. Reader only is left out: it cites nothing.">
+      <div className="grid items-center gap-6 md:grid-cols-[1fr_15rem]">
+        <SystemsRadar metrics={metrics.map(({ key, label }) => ({ key, label }))} series={series} />
+        <ul className="space-y-3 text-sm">
+          {series.map((item) => (
+            <li key={item.label} className="flex items-start gap-2.5">
+              <span aria-hidden="true" className="mt-1.5 size-2.5 shrink-0 rounded-full" style={{ background: item.color }} />
+              <span>
+                <span className="font-medium text-navy">{item.label}</span>
+                <span className="block font-mono text-[11px] text-ink-muted">
+                  {metrics.map((metric) => `${metric.label} ${item.values[metric.key]}`).join(" · ")}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </ChartCard>
   );
 }
 
@@ -176,8 +236,13 @@ function AccuracyCharts() {
     ["SQuAD 2.0 exact match", "SQuAD 2.0 F1", "HotpotQA exact match", "HotpotQA F1", "Citation precision", "Unanswerable refused", "Answerable wrongly refused ↓"],
   );
   return (
-    <ChartCard title="All four systems" note="Higher is better, except the row marked ↓">
-      <GroupedBars label="Accuracy of the four systems" categories={data.categories} series={SYSTEM_SERIES} values={data.values} unit="%" wide />
+    <ChartCard title="All four systems, every metric" note="Colour ranks the four systems within each column: deepest is best. On the column marked ↓ lower is better.">
+      <Heatmap
+        label="Accuracy of the four systems on each metric"
+        rows={SYSTEM_SERIES.map((item) => item.name)}
+        columns={data.categories.map((name) => ({ label: name.replace(" ↓", ""), lowerIsBetter: name.endsWith("↓") }))}
+        values={SYSTEM_SERIES.map((_, system) => data.values.map((row) => row[system] ?? null))}
+      />
     </ChartCard>
   );
 }
@@ -242,11 +307,13 @@ function EfficiencyCharts() {
 }
 
 function CalibrationCharts() {
-  const bins = RELIABILITY.map((bin) => ({ label: `${bin.range[0].toFixed(1)}–${bin.range[1].toFixed(1)}`, value: bin.count ?? 0 }));
-  if (!bins.some((bin) => bin.value > 0)) return null;
+  if (!RELIABILITY.some((bin) => (bin.count ?? 0) > 0)) return null;
   return (
-    <ChartCard title="Where C falls" note="Number of first drafts in each confidence bin">
-      <Histogram label="Distribution of the confidence score over first drafts" bins={bins} xLabel="C (confidence)" />
+    <ChartCard
+      title="Reliability of C"
+      note="Line: share right in each confidence bin, placed at the bin's mean C. Bars: how many first drafts fell in the bin. On the dashed diagonal, C would be exactly right."
+    >
+      <ComposedCalibration label="Accuracy and number of first drafts per confidence bin, against perfect calibration" bins={RELIABILITY} wide />
     </ChartCard>
   );
 }
@@ -269,8 +336,12 @@ function GateCharts() {
   const pairs = gate.columns
     .map((name, index) => ({ label: name, a: before[index], b: after[index] }))
     .filter((pair) => pair.a !== null || pair.b !== null);
+  const flow = gateFlow(gate.columns, share, after, 1 - known);
   return (
     <div className="grid gap-6 lg:grid-cols-2">
+      <ChartCard title="Where every question goes" note={`${TOTAL_QUESTIONS} questions: refused before the gate, or the gate's first decision, then right or wrong after the action. Hover a band for its count.`} className="lg:col-span-2">
+        <FlowSankey nodes={flow.nodes} links={flow.links} />
+      </ChartCard>
       <ChartCard title="What the gate decided" note="Share of all questions, first decision">
         <StackedShare label="Share of questions per gate decision" parts={parts} />
       </ChartCard>
@@ -287,6 +358,39 @@ function GateCharts() {
       ) : null}
     </div>
   );
+}
+
+const TOTAL_QUESTIONS = 610;
+
+/** Sankey input for the gate: questions → refused or a decision → right / wrong. */
+function gateFlow(columns: string[], share: (number | null)[], after: (number | null)[], refused: number) {
+  const DECISION_COLOR: Record<string, string> = {
+    Accept: "var(--color-accept)",
+    "Re-retrieve": "var(--color-retrieve)",
+    Verify: "var(--color-verify)",
+    Regenerate: "var(--color-coral)",
+  };
+  const nodes: FlowNode[] = [{ name: "Questions", color: "var(--color-navy)", category: "source" }];
+  const links: FlowLink[] = [];
+  const right = { name: "Right", color: "var(--color-accept)" };
+  const wrong = { name: "Wrong", color: "var(--color-danger)" };
+  const refusedNode = { name: "Refused", color: "color-mix(in oklab, var(--color-navy) 35%, transparent)" };
+  const decisions = columns.flatMap((name, index) => {
+    const count = Math.round((share[index] ?? 0) * TOTAL_QUESTIONS);
+    return count > 0 ? [{ name, count, accuracy: after[index] }] : [];
+  });
+  const at = (name: string) => nodes.findIndex((node) => node.name === name);
+  for (const decision of decisions) nodes.push({ name: decision.name, color: DECISION_COLOR[decision.name] ?? "var(--chart-1)" });
+  nodes.push(right, wrong, refusedNode);
+  const refusedCount = Math.round(refused * TOTAL_QUESTIONS);
+  if (refusedCount > 0) links.push({ source: 0, target: at("Refused"), value: refusedCount });
+  for (const decision of decisions) {
+    links.push({ source: 0, target: at(decision.name), value: decision.count });
+    const good = Math.round((decision.accuracy ?? 0) * decision.count);
+    if (good > 0) links.push({ source: at(decision.name), target: at("Right"), value: good });
+    if (decision.count - good > 0) links.push({ source: at(decision.name), target: at("Wrong"), value: decision.count - good });
+  }
+  return { nodes, links };
 }
 
 function ClassCharts() {
