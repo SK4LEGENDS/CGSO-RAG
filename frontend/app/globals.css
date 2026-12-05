@@ -117,6 +117,9 @@
  */
 @theme inline {
   --color-foreground: var(--color-navy);
+  --color-background: var(--color-surface);
+  --color-muted: color-mix(in oklab, var(--color-bone) 45%, transparent);
+  --color-muted-foreground: var(--color-ink-muted);
   --color-chart-line-primary: var(--chart-line-primary);
   --color-chart-line-secondary: var(--chart-line-secondary);
   --color-chart-brush-border: var(--chart-brush-border);

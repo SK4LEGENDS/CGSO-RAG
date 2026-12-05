@@ -49,7 +49,7 @@ function Responsive({ wide, render }: { wide?: boolean; render: (width: number) 
 
 export function ChartCard({ title, note, children, className }: { title: string; note?: string; children: ReactNode; className?: string }) {
   return (
-    <figure className={cn("rounded-2xl border border-bone/90 bg-surface p-5", className)}>
+    <figure className={cn("min-w-0 rounded-2xl border border-bone/90 bg-surface p-5", className)}>
       <figcaption>
         <span className="block text-sm font-semibold text-navy">{title}</span>
         {note ? <span className="mt-0.5 block text-xs text-ink-muted">{note}</span> : null}

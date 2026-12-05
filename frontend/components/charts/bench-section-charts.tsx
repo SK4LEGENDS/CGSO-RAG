@@ -5,6 +5,17 @@ import { AT_A_GLANCE, DEFAULT_THRESHOLDS, RELIABILITY, SECTIONS, metricValue, ty
 import { formatMetric } from "@/lib/format-metric";
 import { FlowSankey, SystemsRadar, type FlowLink, type FlowNode } from "@/components/charts/bench-flow-charts";
 import {
+  CategoryRadial,
+  KeyedBars,
+  ScoreGauge,
+  ScoreRings,
+  SignedLine,
+  StepArea,
+  StepFunnel,
+  StepLines,
+  SystemsSparkline,
+} from "@/components/charts/bench-more-charts";
+import {
   ChartCard,
   ComposedCalibration,
   Dumbbell,
@@ -12,7 +23,6 @@ import {
   Heatmap,
   Scatter,
   StackedShare,
-  StatTiles,
   ThresholdDots,
   type Series,
 } from "@/components/charts/bench-charts";
@@ -73,7 +83,7 @@ export function AtAGlance() {
               : "—";
       }
     }
-    return { name: item.short, unit: row.unit, baseline, ours, change, verdict };
+    return { name: item.short, unit: row.unit, all: row.values, lowerIsBetter: row.higherIsBetter === false, baseline, ours, change, verdict };
   });
   const tally = {
     better: rows.filter((row) => row.verdict === "better").length,
@@ -90,11 +100,15 @@ export function AtAGlance() {
     <div className="space-y-6">
     <div className="grid gap-6 lg:grid-cols-[1fr_17rem]">
       <div className="overflow-x-auto rounded-2xl border border-bone/90 bg-surface">
-        <table className="w-full min-w-[34rem] border-collapse text-left text-sm">
+        <table className="w-full min-w-[40rem] border-collapse text-left text-sm">
           <caption className="sr-only">Always-retrieve against CGSO-RAG on the main metrics</caption>
           <thead>
             <tr className="border-b border-bone bg-cream/50 text-[11px] uppercase tracking-wide text-ink-muted">
               <th scope="col" className="px-4 py-3 font-semibold">Metric</th>
+              <th scope="col" className="px-4 py-3 font-semibold">
+                <span className="sr-only">All four systems</span>
+                <span aria-hidden="true">All four</span>
+              </th>
               <th scope="col" className="px-4 py-3 text-right font-semibold">Always retrieve</th>
               <th scope="col" className="px-4 py-3 text-right font-semibold">CGSO-RAG</th>
               <th scope="col" className="px-4 py-3 text-right font-semibold">Change</th>
@@ -108,6 +122,13 @@ export function AtAGlance() {
               return (
                 <tr key={row.name} className="border-b border-bone/60 last:border-b-0">
                   <th scope="row" className="px-4 py-2.5 font-normal text-navy">{row.name}</th>
+                  <td className="px-4 py-2.5">
+                    <SystemsSparkline
+                      values={row.all}
+                      color={row.lowerIsBetter ? "var(--color-navy)" : "var(--color-coral)"}
+                      label={`${row.name}: ${SYSTEM_SERIES.map((item, index) => `${item.name} ${formatMetric(row.all[index] ?? null, row.unit)}`).join(", ")}`}
+                    />
+                  </td>
                   <td className="px-4 py-2.5 text-right font-mono text-[13px] text-navy/70">{formatMetric(row.baseline, row.unit)}</td>
                   <td className="px-4 py-2.5 text-right font-mono text-[13px] font-semibold text-navy">{formatMetric(row.ours, row.unit)}</td>
                   <td className="px-4 py-2.5 text-right font-mono text-[12px] text-navy/70">{row.change}</td>
@@ -206,24 +227,24 @@ function SystemsProfile() {
 
 /* ------------------------------------------------------------------ per section */
 
+const READER_COLORS = ["var(--color-coral)", "var(--color-verify)", "var(--color-navy)", "var(--color-accept)", "var(--color-retrieve)"];
+
 function ReaderCharts() {
   const rows = ["HotpotQA answer match", "HotpotQA citation precision", "SQuAD answer match (answerable)", "SQuAD answerable, not refused", "SQuAD unanswerable, correctly refused"];
   const data = bars("reader", rows, ["HotpotQA answer match", "HotpotQA citation precision", "SQuAD answer match", "SQuAD not refused (answerable)", "SQuAD refused (unanswerable)"]);
-  const series: Series[] = [
-    { name: "Round 1", fill: "fill-navy/45", swatch: "bg-navy/45" },
-    { name: "Round 2", fill: "fill-coral", swatch: "bg-coral" },
-    { name: "Round 3", fill: "fill-accept", swatch: "bg-accept" },
-  ];
-  const round3 = has(section("reader").rows.map((row) => row.values[2]));
+  const reader = section("reader");
+  const rounds = reader.columns.flatMap((name, index) => (has(data.values.map((values) => values[index])) ? [{ name, index }] : []));
+  const keys = data.categories.map((name, index) => ({ key: `m${index}`, label: name, color: READER_COLORS[index] ?? "var(--chart-1)" }));
+  const missing = reader.columns.filter((name) => !rounds.some((round) => round.name === name));
   return (
-    <ChartCard title="Round by round" note="Held-out questions, higher is better">
-      <GroupedBars
-        label="Pluto V1.0 rounds compared"
-        categories={data.categories}
-        series={round3 ? series : series.slice(0, 2)}
-        values={data.values.map((values) => (round3 ? values : values.slice(0, 2)))}
-        unit="%"
-        wide
+    <ChartCard title="Round by round" note={`Held-out questions, higher is better.${missing.length ? ` ${missing.join(", ")} not run yet.` : ""} Hover for values.`}>
+      <StepLines
+        label="Pluto V1.0 scores across training rounds"
+        steps={rounds.map((round) => round.name)}
+        keys={keys}
+        rows={rounds.map((round) =>
+          Object.fromEntries(keys.map((key, metric) => [key.key, data.values[metric][round.index] === null ? null : (data.values[metric][round.index] as number) * 100])),
+        )}
       />
     </ChartCard>
   );
@@ -308,13 +329,37 @@ function EfficiencyCharts() {
 
 function CalibrationCharts() {
   if (!RELIABILITY.some((bin) => (bin.count ?? 0) > 0)) return null;
+  const auroc = metricValue("calibration", "AUROC of C (right vs wrong)", "Value").value;
+  const filled = RELIABILITY.filter((bin) => bin.accuracy !== null && bin.meanConfidence !== null && (bin.count ?? 0) > 0);
   return (
-    <ChartCard
-      title="Reliability of C"
-      note="Line: share right in each confidence bin, placed at the bin's mean C. Bars: how many first drafts fell in the bin. On the dashed diagonal, C would be exactly right."
-    >
-      <ComposedCalibration label="Accuracy and number of first drafts per confidence bin, against perfect calibration" bins={RELIABILITY} wide />
-    </ChartCard>
+    <div className="grid gap-6 lg:grid-cols-[1fr_19rem]">
+      <ChartCard
+        title="Reliability of C"
+        note="Line: share right in each confidence bin, placed at the bin's mean C. Bars: how many first drafts fell in the bin. On the dashed diagonal, C would be exactly right."
+      >
+        <ComposedCalibration label="Accuracy and number of first drafts per confidence bin, against perfect calibration" bins={RELIABILITY} wide />
+      </ChartCard>
+      {auroc !== null ? (
+        <ChartCard title="Right vs wrong, ranked by C" note="AUROC ×100. The shaded half is no better than chance (50).">
+          <ScoreGauge value={auroc * 100} caption="AUROC" suffix="" zone={{ from: 0, to: 50, color: "var(--color-navy)" }} />
+        </ChartCard>
+      ) : null}
+      {filled.length > 1 ? (
+        <ChartCard
+          title="Over- or under-confident?"
+          note="Accuracy minus mean C in each bin, in points. Above zero C is too modest, below zero it is too sure. Bins with no drafts are left out."
+          className="lg:col-span-2"
+        >
+          <SignedLine
+            label="Accuracy minus mean confidence per confidence bin"
+            steps={filled.map((bin) => `${bin.range[0].toFixed(1)}–${bin.range[1].toFixed(1)}`)}
+            values={filled.map((bin) => Math.round(((bin.accuracy as number) - (bin.meanConfidence as number)) * 1000) / 10)}
+            name="Accuracy − mean C"
+            format="points"
+          />
+        </ChartCard>
+      ) : null}
+    </div>
   );
 }
 
@@ -323,16 +368,8 @@ function GateCharts() {
   const share = rowOf("gate", "Share of questions").values;
   const before = rowOf("gate", "First-draft accuracy in this band").values;
   const after = rowOf("gate", "Final accuracy after the action").values;
-  const fills = [
-    { fill: "fill-accept", swatch: "bg-accept" },
-    { fill: "fill-retrieve", swatch: "bg-retrieve" },
-    { fill: "fill-verify", swatch: "bg-verify" },
-    { fill: "fill-coral", swatch: "bg-coral" },
-  ];
   if (!has(share)) return null;
   const known = share.reduce<number>((sum, value) => sum + (value ?? 0), 0);
-  const parts = gate.columns.map((name, index) => ({ name, value: share[index] ?? 0, ...fills[index] }));
-  if (known < 0.999) parts.push({ name: "Refused before the gate", value: 1 - known, fill: "fill-navy/25", swatch: "bg-navy/25" });
   const pairs = gate.columns
     .map((name, index) => ({ label: name, a: before[index], b: after[index] }))
     .filter((pair) => pair.a !== null || pair.b !== null);
@@ -342,8 +379,15 @@ function GateCharts() {
       <ChartCard title="Where every question goes" note={`${TOTAL_QUESTIONS} questions: refused before the gate, or the gate's first decision, then right or wrong after the action. Hover a band for its count.`} className="lg:col-span-2">
         <FlowSankey nodes={flow.nodes} links={flow.links} />
       </ChartCard>
-      <ChartCard title="What the gate decided" note="Share of all questions, first decision">
-        <StackedShare label="Share of questions per gate decision" parts={parts} />
+      <ChartCard title="How many make it" note="Questions asked, answered (not refused, so they reach the gate), and right after the gate's action">
+        <StepFunnel
+          label={`${TOTAL_QUESTIONS} questions, ${flow.reached} reach the gate, ${flow.right} right after the action`}
+          steps={[
+            { label: "Asked", value: TOTAL_QUESTIONS, color: "var(--color-navy)" },
+            { label: "Reach the gate", value: flow.reached, color: "var(--color-verify)" },
+            { label: "Right", value: flow.right, color: "var(--color-accept)" },
+          ]}
+        />
       </ChartCard>
       {pairs.length ? (
         <ChartCard title="Did the action help?" note="Accuracy of the drafts before and after the action">
@@ -372,7 +416,7 @@ function gateFlow(columns: string[], share: (number | null)[], after: (number | 
   };
   const nodes: FlowNode[] = [{ name: "Questions", color: "var(--color-navy)", category: "source" }];
   const links: FlowLink[] = [];
-  const right = { name: "Right", color: "var(--color-accept)" };
+  const rightNode = { name: "Right", color: "var(--color-accept)" };
   const wrong = { name: "Wrong", color: "var(--color-danger)" };
   const refusedNode = { name: "Refused", color: "color-mix(in oklab, var(--color-navy) 35%, transparent)" };
   const decisions = columns.flatMap((name, index) => {
@@ -381,7 +425,7 @@ function gateFlow(columns: string[], share: (number | null)[], after: (number | 
   });
   const at = (name: string) => nodes.findIndex((node) => node.name === name);
   for (const decision of decisions) nodes.push({ name: decision.name, color: DECISION_COLOR[decision.name] ?? "var(--chart-1)" });
-  nodes.push(right, wrong, refusedNode);
+  nodes.push(rightNode, wrong, refusedNode);
   const refusedCount = Math.round(refused * TOTAL_QUESTIONS);
   if (refusedCount > 0) links.push({ source: 0, target: at("Refused"), value: refusedCount });
   for (const decision of decisions) {
@@ -390,7 +434,9 @@ function gateFlow(columns: string[], share: (number | null)[], after: (number | 
     if (good > 0) links.push({ source: at(decision.name), target: at("Right"), value: good });
     if (decision.count - good > 0) links.push({ source: at(decision.name), target: at("Wrong"), value: decision.count - good });
   }
-  return { nodes, links };
+  const reached = decisions.reduce((sum, decision) => sum + decision.count, 0);
+  const right = links.filter((link) => link.target === at("Right")).reduce((sum, link) => sum + link.value, 0);
+  return { nodes, links, reached, right };
 }
 
 function ClassCharts() {
@@ -405,17 +451,22 @@ function ClassCharts() {
   const labels = classes.columns.map((name, index) => `${name} (${count[index] ?? "?"})`);
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      <ChartCard title="Accuracy and confidence by class" note="Number of questions in brackets">
-        <GroupedBars
-          label="Final accuracy and mean confidence per question class"
-          categories={labels}
-          series={[
-            { name: "Final accuracy", fill: "fill-coral", swatch: "bg-coral" },
-            { name: "Mean C of first draft", fill: "fill-navy/50", swatch: "bg-navy/50" },
-          ]}
-          values={classes.columns.map((_, index) => [accuracy[index], meanC[index]])}
-          unit="%"
+      <ChartCard title="Final accuracy by class" note="One ring per class; a full ring would be 100%. Number of questions in brackets (Simple has only one).">
+        <CategoryRadial
+          label={`Final accuracy per question class: ${labels.map((name, index) => `${name} ${formatMetric(accuracy[index], "%")}`).join(", ")}`}
+          rows={labels.map((name, index) => ({ name, value: (accuracy[index] ?? 0) * 100 }))}
+          seriesLabel="Final accuracy"
         />
+        <ul className="mt-3 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+          {labels.map((name, index) => (
+            <li key={name} className="flex justify-between gap-2 border-b border-bone/60 py-1">
+              <span className="text-navy">{name}</span>
+              <span className="font-mono text-[11px] text-ink-muted">
+                {formatMetric(accuracy[index], "%")} · C {meanC[index]?.toFixed(2) ?? "—"}
+              </span>
+            </li>
+          ))}
+        </ul>
       </ChartCard>
       <ChartCard title="Thresholds: default → learned" note="After replaying the gold labels through the optimiser">
         <ThresholdDots
@@ -471,15 +522,18 @@ function RetrievalCharts() {
   const retrieval = section("retrieval");
   const data = bars("retrieval", ["Recall@1", "Recall@5", "Mean reciprocal rank (MRR@5)"], ["Recall@1", "Recall@5", "MRR@5"]);
   if (!has(data.values.flat())) return null;
-  const series: Series[] = [
-    { name: retrieval.columns[0], fill: "fill-navy/60", swatch: "bg-navy/60" },
-    { name: retrieval.columns[1], fill: "fill-navy/25", swatch: "bg-navy/25" },
-    { name: retrieval.columns[2], fill: "fill-coral", swatch: "bg-coral" },
-    { name: retrieval.columns[3], fill: "fill-verify", swatch: "bg-verify" },
-  ];
+  const colors = ["var(--chart-2)", "var(--color-retrieve)", "var(--color-coral)", "var(--color-verify)"];
+  const keys = retrieval.columns.map((name, index) => ({ key: `r${index}`, label: name, color: colors[index] ?? "var(--chart-1)" }));
   return (
-    <ChartCard title="Retrievers compared" note="Higher is better">
-      <GroupedBars label="Recall and MRR for each retriever" categories={data.categories} series={series} values={data.values} unit="%" wide />
+    <ChartCard title="Retrievers compared" note="Higher is better. Hover a group for the values.">
+      <KeyedBars
+        label={`Recall@1, Recall@5 and MRR@5 for ${retrieval.columns.join(", ")}`}
+        keys={keys}
+        rows={data.categories.map((category, metric) => ({
+          category,
+          ...Object.fromEntries(keys.map((key, index) => [key.key, (data.values[metric][index] ?? 0) * 100])),
+        }))}
+      />
     </ChartCard>
   );
 }
@@ -490,13 +544,21 @@ function VerificationCharts() {
   const unverified = metricValue("verification", "Answers shown as unverified", "Value").value;
   if (claims === null && supported === null) return null;
   return (
-    <StatTiles
-      items={[
-        { label: "Claims checked per answer", value: formatMetric(claims, "count"), hint: "Most answers are one short sentence" },
-        { label: "Claims judged supported", value: formatMetric(supported, "%") },
-        { label: "Answers shown as unverified", value: formatMetric(unverified, "%") },
-      ]}
-    />
+    <div className="grid gap-6 md:grid-cols-3">
+      <ChartCard title="Claims checked per answer" note="Most answers are one short sentence">
+        <p className="py-10 text-center font-display text-5xl font-semibold text-navy">{formatMetric(claims, "count")}</p>
+      </ChartCard>
+      {supported !== null ? (
+        <ChartCard title="Claims judged supported" note="Share of checked claims the passages back up">
+          <ScoreGauge value={supported * 100} caption="supported" color="var(--color-accept)" />
+        </ChartCard>
+      ) : null}
+      {unverified !== null ? (
+        <ChartCard title="Answers shown as unverified" note="Lower is better: the answer carries a warning">
+          <ScoreGauge value={unverified * 100} caption="unverified" color="var(--color-danger)" />
+        </ChartCard>
+      ) : null}
+    </div>
   );
 }
 
@@ -504,8 +566,34 @@ function NcmCharts() {
   const data = bars("ncm", ["ROUGE-1 on an XSum sample", "ROUGE-2", "ROUGE-L"], ["ROUGE-1", "ROUGE-2", "ROUGE-L"]);
   if (!has(data.values.flat())) return null;
   return (
-    <ChartCard title="Summary quality on XSum" note="ROUGE F-score, 200 test articles">
-      <GroupedBars label="NCM ROUGE scores" categories={data.categories} series={[{ name: "NCM (XSum checkpoint)", fill: "fill-coral", swatch: "bg-coral" }]} values={data.values} unit="score" wide />
+    <ChartCard title="Summary quality on XSum" note="ROUGE F-score ×100 on 200 test articles; a full ring would be 100">
+      <ScoreRings
+        label={`NCM ROUGE scores: ${data.categories.map((name, index) => `${name} ${((data.values[index][0] ?? 0) * 100).toFixed(1)}`).join(", ")}`}
+        centerLabel="ROUGE"
+        items={data.categories.map((name, index) => ({
+          label: name,
+          value: (data.values[index][0] ?? 0) * 100,
+          maxValue: 100,
+          color: ["var(--color-coral)", "var(--color-verify)", "var(--color-navy)"][index] ?? "var(--chart-1)",
+        }))}
+      />
+    </ChartCard>
+  );
+}
+
+function LearningCharts() {
+  const learning = section("learning");
+  const retrievals = rowOf("learning", "Retrievals per question").values;
+  if (retrievals.some((value) => value === null)) return null;
+  return (
+    <ChartCard title="Retrievals per question as labels arrive" note="Offline replay on 150 held-out first drafts. Near flat: the learned thresholds barely change how often the gate retrieves.">
+      <StepArea
+        label={`Retrievals per question: ${learning.columns.map((name, index) => `${name} ${(retrievals[index] as number).toFixed(2)}`).join(", ")}`}
+        steps={learning.columns}
+        values={retrievals as number[]}
+        name="Retrievals per question"
+        format="fixed2"
+      />
     </ChartCard>
   );
 }
@@ -521,6 +609,7 @@ const CHARTS: Record<string, () => ReactNode> = {
   retrieval: RetrievalCharts,
   verification: VerificationCharts,
   ncm: NcmCharts,
+  learning: LearningCharts,
 };
 
 /** The charts for one section, or null when it has none (or no data yet). */
