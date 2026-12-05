@@ -223,7 +223,7 @@ export function SessionSidebar({
   return (
     <div className="flex h-full w-full flex-col">
       <div className="flex h-[60px] shrink-0 items-center justify-between px-4">
-        <Logo href="/chat" />
+        <Logo href="/" />
         {onClose ? (
           <button
             type="button"

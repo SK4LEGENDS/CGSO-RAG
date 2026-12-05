@@ -9,7 +9,7 @@ import { buttonVariants } from "@/components/ui/button";
 /*
  * Full-bleed dark hero, adapted from the "Hero 37" layout: a staggered, de-blurring headline on
  * the left, a quiet stats row and a tagline along the bottom, and a slow ember glow behind it.
- * The glow is drawn in CSS in Pluto's coral (no remote image), and the site header sits on top
+ * The glow is drawn in CSS in the brand coral (no remote image), and the site header sits on top
  * of the hero in its dark variant (see SiteHeader and the data-hero attribute).
  */
 
@@ -118,7 +118,7 @@ export function Hero() {
         <Glow />
       </motion.div>
 
-      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col justify-between px-5 pb-10 pt-[calc(68px+3.5rem)] sm:px-8 sm:pt-[calc(68px+4.5rem)] lg:pb-14 lg:pt-[calc(68px+5.5rem)]">
+      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col justify-between px-5 pb-[clamp(1rem,4svh,3.5rem)] pt-[calc(68px+clamp(0.75rem,5svh,5.5rem))] sm:px-8 sm:pt-[calc(68px+clamp(1rem,7svh,5.5rem))]">
         <div className="flex max-w-3xl flex-col items-start">
           <motion.p
             variants={eyebrow}
@@ -135,7 +135,7 @@ export function Hero() {
             variants={headline}
             initial={initial}
             animate="show"
-            className="mt-6 font-display text-[2.9rem] font-medium leading-[1.02] tracking-[-0.03em] text-navy sm:text-[4rem] lg:text-[5rem] 2xl:text-[6.25rem]"
+            className="mt-[clamp(0.75rem,2.6svh,1.5rem)] font-display text-[clamp(2.1rem,min(9vw,10.5svh),6.25rem)] font-medium leading-[1.02] tracking-[-0.03em] text-navy"
           >
             <motion.span variants={headlineLine} className="block will-change-transform">
               Retrieve only
@@ -149,18 +149,19 @@ export function Hero() {
             variants={rise(0.95)}
             initial={initial}
             animate="show"
-            className="mt-6 max-w-[34rem] text-[15px] leading-[1.7] text-navy/70 sm:text-base 2xl:text-lg"
+            className="mt-[clamp(0.75rem,2.6svh,1.5rem)] max-w-[34rem] text-[14px] leading-[1.6] text-navy/70 sm:text-base sm:leading-[1.65] 2xl:text-lg"
           >
-            Pluto classifies each question, scores its own answer from three independent signals, and only then
+            CGSO-RAG classifies each question, scores its own answer from three independent signals, and only then
             decides: accept it, fetch more evidence, verify the claims, or start over.
           </motion.p>
 
-          <motion.div variants={rise(1.18, 16)} initial={initial} animate="show" className="mt-9 flex flex-wrap items-center gap-3">
+          <motion.div variants={rise(1.18, 16)} initial={initial} animate="show" className="mt-[clamp(1rem,4.5svh,2.25rem)] flex flex-wrap items-center gap-3">
             <Link
               href={user ? "/chat" : "/signup"}
               className={buttonVariants({
                 size: "lg",
-                className: "group gap-2 shadow-[0_10px_30px_-10px_rgba(255,107,91,0.8)] active:scale-[0.97]",
+                className:
+                  "group h-11 gap-2 px-5 text-sm shadow-[0_10px_30px_-10px_rgba(255,107,91,0.8)] active:scale-[0.97] sm:h-12 sm:px-6 sm:text-[15px]",
               })}
             >
               {user ? "Open the workspace" : "Get started"}
@@ -171,7 +172,8 @@ export function Hero() {
               className={buttonVariants({
                 variant: "outline",
                 size: "lg",
-                className: "border-navy/25 bg-navy/[0.04] backdrop-blur hover:border-navy/45 hover:bg-navy/[0.08]",
+                className:
+                  "h-11 border-navy/25 bg-navy/[0.04] px-5 text-sm backdrop-blur hover:border-navy/45 hover:bg-navy/[0.08] sm:h-12 sm:px-6 sm:text-[15px]",
               })}
             >
               See how it works
@@ -179,17 +181,17 @@ export function Hero() {
           </motion.div>
         </div>
 
-        <div className="mt-16 flex flex-col-reverse gap-8 sm:flex-row sm:items-end sm:justify-between">
-          <motion.dl variants={stats} initial={initial} animate="show" className="flex flex-wrap gap-x-10 gap-y-6 sm:gap-x-12">
+        <div className="mt-[clamp(1.25rem,5svh,4rem)] flex flex-col-reverse gap-[clamp(0.75rem,2.5svh,2rem)] sm:flex-row sm:items-end sm:justify-between">
+          <motion.dl variants={stats} initial={initial} animate="show" className="grid grid-cols-3 gap-4 sm:flex sm:flex-wrap sm:gap-x-12 sm:gap-y-6">
             {STATS.map((item) => {
               const Icon = item.icon;
               return (
-                <motion.div key={item.value} variants={stat} className="flex flex-col gap-1.5 will-change-transform">
-                  <dt className="flex items-center gap-2 text-[1.05rem] font-semibold tracking-[-0.01em] text-navy">
-                    <Icon aria-hidden="true" className="size-4 text-coral" />
+                <motion.div key={item.value} variants={stat} className="flex flex-col gap-1 will-change-transform sm:gap-1.5">
+                  <dt className="flex items-center gap-1.5 text-[13px] font-semibold leading-tight tracking-[-0.01em] text-navy sm:gap-2 sm:text-[1.05rem]">
+                    <Icon aria-hidden="true" className="size-3.5 shrink-0 text-coral sm:size-4" />
                     {item.value}
                   </dt>
-                  <dd className="ml-6 text-[13px] text-navy/55">{item.label}</dd>
+                  <dd className="text-[11px] leading-snug text-navy/55 sm:ml-6 sm:text-[13px]">{item.label}</dd>
                 </motion.div>
               );
             })}
@@ -199,9 +201,9 @@ export function Hero() {
             variants={tagline}
             initial={initial}
             animate="show"
-            className="max-w-xs text-[15px] leading-[1.6] text-navy/85 sm:text-right"
+            className="max-w-xs text-sm leading-[1.6] text-navy/85 sm:text-right sm:text-[15px]"
           >
-            Small models sound just as sure when they are wrong. Pluto checks before it answers.
+            Small models sound just as sure when they are wrong. CGSO-RAG checks before it answers.
           </motion.p>
         </div>
       </div>

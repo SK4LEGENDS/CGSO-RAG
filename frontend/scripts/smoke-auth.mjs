@@ -220,8 +220,11 @@ try {
   check("login returns to /chat", loggedIn === true);
 
   await cdp.evaluate(helpers);
-  await cdp.evaluate(`document.querySelector('[aria-label="Sign out"]')?.click()`);
+  const clickedSignOut = await cdp.evaluate(`(() => { const b = document.querySelector('[aria-label="Sign out"]'); b?.click(); return Boolean(b); })()`);
   const signedOut = await cdp.waitFor('window.location.pathname === "/"', 8000);
+  if (!signedOut && process.env.SMOKE_DEBUG) {
+    console.log(await cdp.evaluate(`JSON.stringify({ clicked: ${"${clickedSignOut}"}, path: location.pathname, nav: performance.getEntriesByType("navigation")[0]?.type, session: localStorage.getItem("cgso.session.v2") !== null, text: document.body.innerText.slice(0, 160) })`));
+  }
   await sleep(200);
   const sessionCleared = await cdp.evaluate('localStorage.getItem("cgso.session.v2") === null');
   check("sign out leaves the workspace", signedOut === true);

@@ -53,7 +53,7 @@ export function DecisionGate() {
     <section
       id="decision-gate"
       aria-labelledby="gate-heading"
-      className="relative overflow-hidden bg-navy py-20 text-cream sm:py-28"
+      className="relative overflow-hidden bg-navy py-20 text-cream sm:py-28 lg:flex lg:min-h-[calc(100svh-68px)] lg:flex-col lg:justify-center lg:py-[clamp(1.25rem,4.5svh,4rem)]"
     >
       <div
         aria-hidden="true"
@@ -64,7 +64,7 @@ export function DecisionGate() {
         className="pointer-events-none absolute -left-32 top-1/3 size-[26rem] rounded-full bg-coral/10 blur-[120px]"
       />
 
-      <div className="relative mx-auto max-w-7xl px-5 sm:px-8">
+      <div className="relative mx-auto w-full max-w-7xl px-5 sm:px-8">
         <Reveal>
           <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
             <SectionHeading
@@ -83,7 +83,7 @@ export function DecisionGate() {
         </Reveal>
 
         <Reveal delay={80}>
-          <div className="mt-12">
+          <div className="mt-12 lg:mt-[clamp(1.25rem,4svh,3rem)]">
             <div
               className="flex h-2.5 overflow-hidden rounded-full"
               role="img"
@@ -121,7 +121,7 @@ export function DecisionGate() {
           </div>
         </Reveal>
 
-        <div className="mt-8 grid gap-4 sm:grid-cols-2">
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:mt-[clamp(1rem,3svh,2rem)] lg:grid-cols-4">
           {BANDS.map((band, index) => (
             <Reveal key={band.name} delay={120 + index * 60}>
               <article className="h-full rounded-2xl border border-cream/12 bg-cream/[0.045] p-5 transition-colors hover:border-cream/25 hover:bg-cream/[0.07]">
@@ -150,7 +150,7 @@ export function DecisionGate() {
         </div>
 
         <Reveal delay={320}>
-          <p className="mt-8 flex flex-wrap items-center gap-2 text-xs text-cream/45">
+          <p className="mt-8 flex flex-wrap items-center gap-2 text-xs text-cream/45 lg:mt-[clamp(0.75rem,2.5svh,2rem)]">
             <ArrowRight aria-hidden="true" className="size-3.5 text-coral" />
             Thresholds are set per query class, and the self-optimizer moves them as outcomes
             accumulate.

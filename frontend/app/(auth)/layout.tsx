@@ -1,58 +1,34 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
+import { AuthAvatar, Starfield } from "@/components/auth/auth-avatar";
 
-const TRACE = [
-  { label: "classify", value: "factoid · no rare entities", tone: "text-cream/55" },
-  { label: "score", value: "C = 0.87", tone: "text-cream" },
-  { label: "gate", value: "ACCEPT", tone: "text-[#5FD0A0]" },
-  { label: "saved", value: "1 retrieval · 412 tokens", tone: "text-cream/55" },
-];
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <div data-theme="light" className="grid min-h-dvh bg-cream text-navy lg:grid-cols-[1.05fr_0.95fr]">
-      <aside className="relative hidden flex-col justify-between overflow-hidden bg-navy p-12 text-cream lg:flex">
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 paper-grid opacity-20" />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -left-24 top-1/4 size-[24rem] rounded-full bg-coral/12 blur-[110px]"
-        />
+      <aside className="relative hidden h-dvh flex-col justify-between overflow-hidden bg-[#0b1322] p-[clamp(1.5rem,5svh,3rem)] text-cream lg:sticky lg:top-0 lg:flex">
+        <Starfield />
 
         <div className="relative">
           <Logo tone="inverse" />
         </div>
 
-        <div className="relative max-w-md">
-          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-coral">
-            Confidence-gated RAG
-          </p>
-          <h2 className="mt-4 font-display text-[2.4rem] font-semibold leading-[1.08] tracking-tight text-cream">
-            The answer is scored before it is trusted.
-          </h2>
-          <p className="mt-4 text-sm leading-relaxed text-cream/60">
-            Sign in or create an account to see the confidence score, the three signals behind it,
-            and the gate decision on every answer.
-          </p>
-
-          <div className="mt-8 rounded-2xl border border-cream/12 bg-cream/[0.045] p-4">
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-cream/35">
-              Last gate trace
-            </p>
-            <dl className="mt-3 space-y-2">
-              {TRACE.map((row) => (
-                <div key={row.label} className="flex items-baseline justify-between gap-4">
-                  <dt className="font-mono text-[11px] text-cream/40">{row.label}</dt>
-                  <dd className={`font-mono text-[11px] ${row.tone}`}>{row.value}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
+        {/* Strobi watches the form on the right: see components/auth/auth-avatar.tsx */}
+        <div className="relative flex flex-1 items-center justify-center pt-[clamp(3rem,9svh,5rem)]">
+          <AuthAvatar className="size-[clamp(170px,36svh,300px)]" />
         </div>
 
-        <p className="relative text-[11px] text-cream/35">
-          VIT · Main Project · research prototype
-        </p>
+        <div className="relative max-w-md">
+          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-coral">Confidence-gated RAG</p>
+          <h2 className="mt-3 font-display text-[clamp(1.5rem,3.6svh,2.2rem)] font-semibold leading-[1.1] tracking-tight text-cream">
+            The answer is scored before it is trusted.
+          </h2>
+          <p className="mt-3 text-sm leading-relaxed text-cream/60">
+            Sign in to see the confidence score, the signals behind it and the gate decision on every answer.
+          </p>
+          <p className="mt-[clamp(1rem,3svh,2rem)] text-[11px] text-cream/35">VIT · Main Project · research prototype</p>
+        </div>
       </aside>
 
       <div className="flex min-h-dvh flex-col bg-cream">
@@ -78,7 +54,16 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         </div>
 
         <main className="flex flex-1 items-start justify-center px-5 pb-10 pt-6 sm:px-8 lg:items-center lg:py-10">
-          <div className="w-full max-w-[25rem]">{children}</div>
+          <div className="w-full max-w-[25rem]">
+            {/* Phones and tablets: a compact Strobi above the form (the left panel is hidden there). */}
+            <div className="relative mb-7 h-48 overflow-hidden rounded-3xl lg:hidden">
+              <Starfield count={36} />
+              <div className="relative flex h-full items-end justify-center pb-1">
+                <AuthAvatar compact formSide="below" className="size-[104px]" />
+              </div>
+            </div>
+            {children}
+          </div>
         </main>
 
         <p className="pb-6 text-center text-[11px] text-navy/40">

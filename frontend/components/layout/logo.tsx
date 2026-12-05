@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
 
 export function Logo({
@@ -13,11 +16,20 @@ export function Logo({
   showWordmark?: boolean;
 }) {
   const inverse = tone === "inverse";
+  const pathname = usePathname();
 
   return (
     <Link
       href={href}
-      aria-label="Pluto home"
+      aria-label="CGSO-RAG home"
+      onClick={(event) => {
+        // Already on the page the logo points to: Next.js would do nothing visible, so glide back
+        // to the top and drop any #section from the address instead.
+        if (pathname !== href || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+        event.preventDefault();
+        window.history.replaceState(null, "", href);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }}
       className={cn("group inline-flex items-center gap-2.5 rounded-lg", className)}
     >
       <span
@@ -42,7 +54,7 @@ export function Logo({
             inverse ? "text-cream" : "text-navy",
           )}
         >
-          Pluto
+          CGSO-RAG
         </span>
       ) : null}
     </Link>

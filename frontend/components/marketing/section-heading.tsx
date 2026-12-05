@@ -38,7 +38,7 @@ export function SectionHeading({
       ) : null}
       <h2
         className={cn(
-          "mt-3 text-3xl font-semibold leading-[1.1] tracking-tight sm:text-4xl lg:text-[2.6rem]",
+          "mt-3 text-3xl font-semibold leading-[1.1] tracking-tight sm:text-4xl lg:text-[clamp(1.9rem,5.4svh,2.6rem)]",
           inverse ? "text-cream" : "text-navy",
         )}
       >
@@ -47,7 +47,7 @@ export function SectionHeading({
       {description ? (
         <p
           className={cn(
-            "mt-4 text-[15px] leading-relaxed sm:text-base",
+            "mt-4 text-[15px] leading-relaxed sm:text-base lg:mt-[clamp(0.5rem,1.8svh,1rem)]",
             inverse ? "text-cream/65" : "text-navy/70",
           )}
         >

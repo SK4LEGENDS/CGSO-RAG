@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "Pluto — Retrieve only when it matters";
+export const alt = "CGSO-RAG — Retrieve only when it matters";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -45,7 +45,7 @@ export default function OpenGraphImage() {
           >
             CG
           </div>
-          <div style={{ fontSize: 36, fontWeight: 700 }}>Pluto</div>
+          <div style={{ fontSize: 36, fontWeight: 700 }}>CGSO-RAG</div>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column" }}>

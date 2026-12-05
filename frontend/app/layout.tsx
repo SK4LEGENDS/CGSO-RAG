@@ -28,12 +28,12 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "Pluto — Retrieve only when it matters",
-    template: "%s · Pluto",
+    default: "CGSO-RAG — Retrieve only when it matters",
+    template: "%s · CGSO-RAG",
   },
   description:
     "A confidence-gated retrieval-augmented generation system: it classifies each query, scores its own answer confidence from external signals, and chooses when to retrieve, verify, or regenerate.",
-  applicationName: "Pluto",
+  applicationName: "CGSO-RAG",
   keywords: [
     "RAG",
     "retrieval-augmented generation",
@@ -42,12 +42,12 @@ export const metadata: Metadata = {
     "research",
   ],
   openGraph: {
-    title: "Pluto — Retrieve only when it matters",
+    title: "CGSO-RAG — Retrieve only when it matters",
     description:
       "Confidence-gated RAG: it measures its own answer confidence and decides whether to accept, re-retrieve, verify, or regenerate.",
     type: "website",
     url: siteUrl,
-    siteName: "Pluto",
+    siteName: "CGSO-RAG",
   },
 };
 

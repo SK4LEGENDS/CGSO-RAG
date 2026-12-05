@@ -1,18 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { ChevronDown, LogOut, Menu, MessageSquare, Settings, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/context/auth-context";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Logo } from "@/components/layout/logo";
+import { DocHeaderNav, DocMobileNav } from "@/components/layout/doc-header-nav";
+import { docPageFor } from "@/lib/doc-sections";
 
 const NAV_LINKS = [
-  { label: "How it works", href: "#how-it-works" },
-  { label: "Features", href: "#features" },
-  { label: "Benchmarks", href: "#benchmarks" },
-  { label: "FAQ", href: "#faq" },
+  // The header is the site map: the same links on every page, opening the detail pages.
+  // FAQ has no page of its own, so it goes to the FAQ section of the home page.
+  { label: "How it works", href: "/how-it-works" },
+  { label: "Features", href: "/features" },
+  { label: "Benchmarks", href: "/benchmarks" },
+  { label: "FAQ", href: "/#faq" },
 ] as const;
 
 function initials(name: string): string {
@@ -28,6 +34,9 @@ function initials(name: string): string {
 
 export function SiteHeader() {
   const { user, signOut } = useAuth();
+  const pathname = usePathname();
+  // On a detail page the header shows that page's sections; elsewhere, the site-wide links.
+  const docPage = docPageFor(pathname);
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -46,9 +55,14 @@ export function SiteHeader() {
       setOverHero(Boolean(hero && hero.getBoundingClientRect().bottom > 68));
     };
     onScroll();
+    // The new page renders after this effect; measure again once it has painted.
+    const frame = requestAnimationFrame(onScroll);
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [pathname]);
 
   useEffect(() => {
     if (!accountOpen) return;
@@ -133,17 +147,30 @@ export function SiteHeader() {
       <div className="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-6 px-5 sm:px-8">
         <Logo />
 
-        <nav aria-label="Primary" className="hidden items-center gap-0.5 lg:flex">
-          {NAV_LINKS.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              className="rounded-full px-3.5 py-2 text-sm text-navy/70 transition-colors hover:bg-navy/[0.05] hover:text-navy"
-            >
-              {link.label}
-            </a>
-          ))}
-        </nav>
+        {docPage ? (
+          <DocHeaderNav page={docPage} />
+        ) : (
+          <nav aria-label="Primary" className="hidden items-center gap-0.5 lg:flex">
+            {NAV_LINKS.map((link) => {
+              const active = pathname === link.href;
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "rounded-full px-3.5 py-2 text-sm transition-colors",
+                    active
+                      ? "bg-navy/[0.08] font-medium text-navy"
+                      : "text-navy/70 hover:bg-navy/[0.05] hover:text-navy",
+                  )}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
+          </nav>
+        )}
 
         <div className="hidden items-center gap-2 lg:flex">
           {user ? (
@@ -247,107 +274,126 @@ export function SiteHeader() {
         </button>
       </div>
 
-      {menuOpen ? (
-        <div data-theme="light" className="fixed inset-0 z-[60] lg:hidden">
-          <button
-            type="button"
-            aria-label="Close menu"
-            tabIndex={-1}
-            onClick={closeMenu}
-            className="absolute inset-0 cursor-default bg-navy/35 backdrop-blur-[2px]"
-          />
-          <div
-            id="mobile-menu"
-            ref={menuPanelRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Site menu"
-            className="absolute right-0 top-0 flex h-full w-[min(21rem,88vw)] flex-col bg-cream shadow-[-24px_0_60px_-30px_rgba(20,33,61,0.6)]"
-          >
-            <div className="flex h-[68px] items-center justify-between border-b border-navy/10 px-5">
-              <Logo />
+      {menuOpen && typeof document !== "undefined"
+        ? createPortal(
+            <div data-theme="light" className="fixed inset-0 z-[60] lg:hidden">
               <button
-                data-autofocus
                 type="button"
-                onClick={closeMenu}
                 aria-label="Close menu"
-                className="flex size-9 items-center justify-center rounded-full border border-navy/15 text-navy transition-colors hover:bg-navy/[0.06]"
+                tabIndex={-1}
+                onClick={closeMenu}
+                className="absolute inset-0 cursor-default bg-navy/35 backdrop-blur-[2px]"
+              />
+              <div
+                id="mobile-menu"
+                ref={menuPanelRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Site menu"
+                className="absolute right-0 top-0 flex h-full w-[min(21rem,88vw)] flex-col bg-cream shadow-[-24px_0_60px_-30px_rgba(20,33,61,0.6)]"
               >
-                <X aria-hidden="true" className="size-4.5" />
-              </button>
-            </div>
+                <div className="flex h-[68px] items-center justify-between border-b border-navy/10 px-5">
+                  <Logo />
+                  <button
+                    data-autofocus
+                    type="button"
+                    onClick={closeMenu}
+                    aria-label="Close menu"
+                    className="flex size-9 items-center justify-center rounded-full border border-navy/15 text-navy transition-colors hover:bg-navy/[0.06]"
+                  >
+                    <X aria-hidden="true" className="size-4.5" />
+                  </button>
+                </div>
 
-            <nav aria-label="Mobile" className="flex flex-col gap-1 px-4 py-5">
-              {NAV_LINKS.map((link) => (
-                <a
-                  key={link.href}
-                  href={link.href}
-                  onClick={closeMenu}
-                  className="rounded-xl px-3 py-3 font-display text-lg text-navy transition-colors hover:bg-navy/[0.05]"
-                >
-                  {link.label}
-                </a>
-              ))}
-            </nav>
-
-            <div className="mt-auto space-y-2 border-t border-navy/10 p-4">
-              {user ? (
-                <>
-                  <div className="mb-2 flex items-center gap-3 px-1">
-                    <span className="flex size-9 items-center justify-center rounded-full bg-navy text-[11px] font-semibold text-cream">
-                      {initials(user.name)}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-navy">{user.name}</p>
-                      <p className="truncate text-xs text-ink-muted">{user.email}</p>
-                    </div>
+                {docPage ? (
+                  <div className="min-h-0 flex-1 overflow-y-auto">
+                    <DocMobileNav page={docPage} onNavigate={() => setMenuOpen(false)} />
                   </div>
-                  <Link
-                    href="/chat"
-                    onClick={() => setMenuOpen(false)}
-                    className={buttonVariants({
-                      variant: "secondary",
-                      className: "w-full justify-center",
+                ) : (
+                  <nav aria-label="Mobile" className="flex flex-col gap-1 px-4 py-5">
+                    {NAV_LINKS.map((link) => {
+                      const active = pathname === link.href;
+                      return (
+                        <Link
+                          key={link.href}
+                          href={link.href}
+                          onClick={() => setMenuOpen(false)}
+                          aria-current={active ? "page" : undefined}
+                          className={cn(
+                            "flex items-center justify-between rounded-xl px-3 py-3 font-display text-lg text-navy transition-colors hover:bg-navy/[0.05]",
+                            active && "bg-navy/[0.07]",
+                          )}
+                        >
+                          {link.label}
+                          {active ? (
+                            <span aria-hidden="true" className="size-1.5 rounded-full bg-coral" />
+                          ) : null}
+                        </Link>
+                      );
                     })}
-                  >
-                    Open chat
-                  </Link>
-                  <Button
-                    variant="outline"
-                    className="w-full"
-                    onClick={() => {
-                      void handleSignOut();
-                    }}
-                  >
-                    <LogOut aria-hidden="true" className="size-4" />
-                    Sign out
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <Link
-                    href="/signup"
-                    onClick={() => setMenuOpen(false)}
-                    className={buttonVariants({ className: "w-full justify-center" })}
-                  >
-                    Get started
-                  </Link>
-                  <Link
-                    href="/login"
-                    onClick={() => setMenuOpen(false)}
-                    className={buttonVariants({
-                      variant: "outline",
-                      className: "w-full justify-center",
-                    })}
-                  >
-                    Log in
-                  </Link>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : null}
+                  </nav>
+                )}
+
+                <div className="mt-auto space-y-2 border-t border-navy/10 p-4">
+                  {user ? (
+                    <>
+                      <div className="mb-2 flex items-center gap-3 px-1">
+                        <span className="flex size-9 items-center justify-center rounded-full bg-navy text-[11px] font-semibold text-cream">
+                          {initials(user.name)}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-navy">{user.name}</p>
+                          <p className="truncate text-xs text-ink-muted">{user.email}</p>
+                        </div>
+                      </div>
+                      <Link
+                        href="/chat"
+                        onClick={() => setMenuOpen(false)}
+                        className={buttonVariants({
+                          variant: "secondary",
+                          className: "w-full justify-center",
+                        })}
+                      >
+                        Open chat
+                      </Link>
+                      <Button
+                        variant="outline"
+                        className="w-full"
+                        onClick={() => {
+                          void handleSignOut();
+                        }}
+                      >
+                        <LogOut aria-hidden="true" className="size-4" />
+                        Sign out
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Link
+                        href="/signup"
+                        onClick={() => setMenuOpen(false)}
+                        className={buttonVariants({ className: "w-full justify-center" })}
+                      >
+                        Get started
+                      </Link>
+                      <Link
+                        href="/login"
+                        onClick={() => setMenuOpen(false)}
+                        className={buttonVariants({
+                          variant: "outline",
+                          className: "w-full justify-center",
+                        })}
+                      >
+                        Log in
+                      </Link>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </header>
   );
 }

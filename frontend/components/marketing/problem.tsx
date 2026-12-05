@@ -24,8 +24,8 @@ const PROBLEMS = [
 
 export function Problem() {
   return (
-    <section aria-labelledby="problem-heading" className="relative py-20 sm:py-24">
-      <div className="mx-auto max-w-7xl px-5 sm:px-8">
+    <section aria-labelledby="problem-heading" className="relative py-20 sm:py-24 lg:flex lg:min-h-[calc(100svh-68px)] lg:flex-col lg:justify-center lg:py-[clamp(1.25rem,4.5svh,4rem)]">
+      <div className="mx-auto w-full max-w-7xl px-5 sm:px-8">
         <Reveal>
           <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
             <SectionHeading
@@ -43,7 +43,7 @@ export function Problem() {
           </div>
         </Reveal>
 
-        <div className="mt-12 grid gap-4 md:grid-cols-3">
+        <div className="mt-12 lg:mt-[clamp(1.25rem,4svh,3rem)] grid gap-4 md:grid-cols-3">
           {PROBLEMS.map((problem, index) => (
             <Reveal key={problem.index} delay={index * 70}>
               <article className="group flex h-full flex-col rounded-2xl border border-bone/80 bg-surface p-6 transition-colors hover:border-navy/20">

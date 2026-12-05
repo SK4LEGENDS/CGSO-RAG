@@ -24,18 +24,18 @@ function signalLine(meta: AssistantMeta): string {
 
 function fileName(session: ChatSession, extension: string): string {
   const slug = session.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "conversation";
-  return `pluto-${slug}.${extension}`;
+  return `cgso-rag-${slug}.${extension}`;
 }
 
 /** The conversation as Markdown, with each answer's gate decision, signals, sources and trace. */
 export function conversationMarkdown(session: ChatSession): string {
-  const lines = [`# ${session.title}`, "", `_Exported from Pluto on ${new Date().toLocaleString()}_`, ""];
+  const lines = [`# ${session.title}`, "", `_Exported from CGSO-RAG on ${new Date().toLocaleString()}_`, ""];
   for (const message of session.messages) {
     if (message.role === "user") {
       lines.push("## You", "", message.content, "");
       continue;
     }
-    lines.push("## Pluto", "", message.content || "_(no answer)_", "");
+    lines.push("## CGSO-RAG", "", message.content || "_(no answer)_", "");
     const meta = message.meta;
     if (!meta) {
       if (message.status === "error") lines.push("_This answer could not be finished._", "");
@@ -95,7 +95,7 @@ export function printConversation(session: ChatSession): boolean {
             .map((source) => `<li>${escape(source.title)} — <i>${escape(source.doc)}</i> (${source.score.toFixed(2)})</li>`)
             .join("")}</ol>`
         : "";
-      return `<section class="a"><h2>Pluto</h2><p>${escape(message.content || "(no answer)")}</p>${facts}${sources}</section>`;
+      return `<section class="a"><h2>CGSO-RAG</h2><p>${escape(message.content || "(no answer)")}</p>${facts}${sources}</section>`;
     })
     .join("");
 
@@ -107,7 +107,7 @@ export function printConversation(session: ChatSession): boolean {
   section{break-inside:avoid;margin:0 0 22px} p{white-space:pre-wrap;margin:0}
   .q p{font-weight:600} .meta{margin-top:8px;padding:8px 12px;border-left:3px solid #ff6b5b;background:#f7f2e8;font:12px/1.5 ui-monospace,monospace;color:#25324c}
   .src{font:12px system-ui,sans-serif;color:#25324c;margin:8px 0 0;padding-left:20px}
-</style></head><body><h1>${escape(session.title)}</h1><p class="date">Exported from Pluto on ${escape(new Date().toLocaleString())}</p>${body}
+</style></head><body><h1>${escape(session.title)}</h1><p class="date">Exported from CGSO-RAG on ${escape(new Date().toLocaleString())}</p>${body}
 <script>window.addEventListener("load",function(){window.print()})</script></body></html>`;
 
   const opened = window.open("", "_blank");

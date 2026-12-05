@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   Cpu,
   Gauge,
@@ -47,29 +48,36 @@ export function Features() {
     <section
       id="features"
       aria-labelledby="features-heading"
-      className="scroll-mt-24 py-20 sm:py-24"
+      className="py-20 sm:py-24 lg:flex lg:min-h-[calc(100svh-68px)] lg:flex-col lg:justify-center lg:py-[clamp(1.25rem,4.5svh,4rem)]"
     >
-      <div className="mx-auto max-w-7xl px-5 sm:px-8">
+      <div className="mx-auto w-full max-w-7xl px-5 sm:px-8">
         <Reveal>
           <SectionHeading
             align="center"
             eyebrow="What it does differently"
             title={<span id="features-heading">Less retrieving. Better answers. Lower cost.</span>}
-            description="Six design decisions that separate a confidence-gated pipeline from a retrieve-everything one."
+            description={
+              <>
+                Six design decisions that separate a confidence-gated pipeline from a retrieve-everything one.{" "}
+                <Link href="/features" className="font-medium text-coral-deep underline underline-offset-4 hover:text-navy">
+                  See every feature
+                </Link>
+              </>
+            }
           />
         </Reveal>
 
-        <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-12 lg:mt-[clamp(1.25rem,4svh,3rem)] grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {FEATURES.map((feature, index) => (
             <Reveal key={feature.title} delay={(index % 3) * 70}>
-              <article className="group h-full rounded-2xl border border-bone/80 bg-surface p-6 transition-[border-color,transform] duration-300 hover:-translate-y-0.5 hover:border-coral/40">
-                <span className="inline-flex size-10 items-center justify-center rounded-xl bg-coral/12 text-coral-deep transition-colors group-hover:bg-coral group-hover:text-navy">
-                  <feature.icon aria-hidden="true" className="size-[18px]" />
-                </span>
-                <h3 className="mt-4 text-base font-semibold tracking-tight text-navy">
-                  {feature.title}
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-navy/65">{feature.body}</p>
+              <article className="group h-full rounded-2xl border border-bone/80 bg-surface p-6 transition-[border-color,transform] duration-300 hover:-translate-y-0.5 hover:border-coral/40 lg:p-[clamp(1rem,2.6svh,1.5rem)]">
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:gap-3">
+                  <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-coral/12 text-coral-deep transition-colors group-hover:bg-coral group-hover:text-on-coral lg:size-9">
+                    <feature.icon aria-hidden="true" className="size-[18px]" />
+                  </span>
+                  <h3 className="text-base font-semibold tracking-tight text-navy">{feature.title}</h3>
+                </div>
+                <p className="mt-2 text-sm leading-relaxed text-navy/65 lg:mt-[clamp(0.5rem,1.4svh,0.75rem)]">{feature.body}</p>
               </article>
             </Reveal>
           ))}

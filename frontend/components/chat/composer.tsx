@@ -65,7 +65,7 @@ export function Composer({
             aria-describedby="composer-hint"
             aria-invalid={tooLong || undefined}
             aria-keyshortcuts="/"
-            placeholder={disabledReason ? "Waiting for the Pluto API…" : "Ask about your documents, the pipeline or an answer…"}
+            placeholder={disabledReason ? "Waiting for the CGSO-RAG API…" : "Ask about your documents, the pipeline or an answer…"}
             className="block max-h-[200px] min-h-[2.75rem] w-full resize-none bg-transparent px-2 py-2 text-[15px] leading-relaxed text-navy outline-none placeholder:text-ink-muted"
           />
 

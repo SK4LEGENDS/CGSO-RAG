@@ -1,5 +1,5 @@
 {
-  "name": "pluto-ui",
+  "name": "cgso-rag-ui",
   "version": "2.0.0-alpha.0",
   "private": true,
   "engines": {
@@ -19,6 +19,8 @@
     "shots:chat": "node scripts/shots-chat.mjs"
   },
   "dependencies": {
+    "@bible-strong/avatar-core": "1.2.1",
+    "@bible-strong/avatar-react": "1.2.1",
     "@hookform/resolvers": "^7.0.3",
     "clsx": "^2.1.1",
     "framer-motion": "14.14.0",

@@ -19,7 +19,7 @@ export default function GlobalError({ reset }: { error: Error & { digest?: strin
         }}
       >
         <div>
-          <h1 style={{ fontSize: 28, margin: 0 }}>Pluto could not load</h1>
+          <h1 style={{ fontSize: 28, margin: 0 }}>CGSO-RAG could not load</h1>
           <p style={{ opacity: 0.7, maxWidth: 420 }}>Something failed before the page could start. Reloading usually fixes it.</p>
           <button
             type="button"

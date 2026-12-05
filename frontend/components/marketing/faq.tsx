@@ -37,8 +37,8 @@ export function Faq() {
   const [openIndex, setOpenIndex] = useState<number | null>(0);
 
   return (
-    <section id="faq" aria-labelledby="faq-heading" className="scroll-mt-24 py-20 sm:py-24">
-      <div className="mx-auto grid max-w-7xl gap-10 px-5 sm:px-8 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
+    <section id="faq" aria-labelledby="faq-heading" className="py-20 sm:py-24 lg:flex lg:min-h-[calc(100svh-68px)] lg:flex-col lg:justify-center lg:py-[clamp(1.25rem,4.5svh,4rem)]">
+      <div className="mx-auto grid w-full max-w-7xl gap-10 px-5 sm:px-8 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
         <Reveal>
           <SectionHeading
             eyebrow="FAQ"
@@ -63,7 +63,7 @@ export function Faq() {
                       aria-expanded={isOpen}
                       aria-controls={panelId}
                       onClick={() => setOpenIndex(isOpen ? null : index)}
-                      className="flex w-full items-start justify-between gap-6 py-5 text-left transition-colors hover:text-coral-deep"
+                      className="flex w-full items-start justify-between gap-6 py-5 text-left transition-colors hover:text-coral-deep lg:py-[clamp(0.7rem,2.2svh,1.25rem)]"
                     >
                       <span className="text-[15px] font-medium text-navy">{item.q}</span>
                       <Plus

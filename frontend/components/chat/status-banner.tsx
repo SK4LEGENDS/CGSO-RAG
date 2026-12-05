@@ -9,7 +9,7 @@ export function StatusBanner({ status }: { status: ApiStatus }) {
       <div role="alert" className="flex items-center gap-3 border-b border-coral/25 bg-coral-soft/70 px-4 py-2.5 text-sm text-navy sm:px-5">
         <WifiOff aria-hidden="true" className="size-4 shrink-0 text-coral-deep" />
         <p className="min-w-0 flex-1">
-          <span className="font-medium">Can&apos;t reach the Pluto API</span>
+          <span className="font-medium">Can&apos;t reach the CGSO-RAG API</span>
           <span className="text-navy/70"> at {apiBaseUrl()}. Start the backend, then try again.</span>
         </p>
         <button

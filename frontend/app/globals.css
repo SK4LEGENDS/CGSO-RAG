@@ -131,6 +131,41 @@
   }
 }
 
+/* Sign-in starfield. The reduced-motion rule at the end stops these. */
+.star {
+  animation-name: twinkle;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+  animation-timing-function: ease-in-out;
+}
+
+@keyframes twinkle {
+  to {
+    opacity: 0.15;
+  }
+}
+
+.shooting-star {
+  opacity: 0;
+  transform: rotate(-28deg);
+  animation: shooting-star 9s ease-in 3s infinite;
+}
+
+@keyframes shooting-star {
+  0%,
+  88% {
+    opacity: 0;
+    transform: rotate(-28deg) translateX(0);
+  }
+  90% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(-28deg) translateX(-260px);
+  }
+}
+
 @keyframes reveal {
   from {
     opacity: 0;
@@ -168,7 +203,7 @@
   html {
     -webkit-text-size-adjust: 100%;
     scroll-behavior: smooth;
-    scroll-padding-top: 5.5rem;
+    scroll-padding-top: 68px; /* the sticky header's height */
   }
 
   body {

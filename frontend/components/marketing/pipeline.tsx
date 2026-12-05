@@ -1,4 +1,5 @@
-import { ChevronRight, Gauge, Route, SlidersHorizontal, Sparkles, TriangleAlert } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, ChevronRight, Gauge, Route, SlidersHorizontal, Sparkles, TriangleAlert } from "lucide-react";
 import { Reveal } from "@/components/marketing/reveal";
 import { SectionHeading } from "@/components/marketing/section-heading";
 
@@ -40,9 +41,9 @@ export function Pipeline() {
     <section
       id="how-it-works"
       aria-labelledby="pipeline-heading"
-      className="scroll-mt-24 border-y border-bone/70 bg-cream-deep/45 py-20 sm:py-24"
+      className="border-y border-bone/70 bg-cream-deep/45 py-20 sm:py-24 lg:flex lg:min-h-[calc(100svh-68px)] lg:flex-col lg:justify-center lg:py-[clamp(1.25rem,4.5svh,4rem)]"
     >
-      <div className="mx-auto max-w-7xl px-5 sm:px-8">
+      <div className="mx-auto w-full max-w-7xl px-5 sm:px-8">
         <Reveal>
           <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
             <SectionHeading
@@ -50,15 +51,17 @@ export function Pipeline() {
               title={<span id="pipeline-heading">Five stages, one decision.</span>}
               description="The pipeline runs the cheap parts first. Retrieval and extra generation are outcomes of a confidence score, not the default."
             />
-            <p className="hidden max-w-[16rem] shrink-0 font-mono text-[11px] leading-relaxed tracking-wide text-ink-muted/70 lg:block">
-              M1 → M2 → M3 → M4
-              <br />
-              ↳ feedback into M7
-            </p>
+            <Link
+              href="/how-it-works"
+              className="group inline-flex shrink-0 items-center gap-2 self-start rounded-full border border-navy/20 px-4 py-2 text-sm font-medium text-navy transition-colors hover:border-navy/40 hover:bg-navy/[0.04] lg:self-end"
+            >
+              Full flowchart &amp; tech stack
+              <ArrowRight aria-hidden="true" className="size-4 transition-transform group-hover:translate-x-0.5" />
+            </Link>
           </div>
         </Reveal>
 
-        <ol className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <ol className="mt-12 lg:mt-[clamp(1.25rem,4svh,3rem)] grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {STEPS.map((step, index) => (
             <li key={step.id} className="relative">
               <Reveal delay={index * 60} className="h-full">

@@ -191,7 +191,7 @@ export default function DocumentsPage() {
       <AppShell title="Documents" description="The library your questions are answered from.">
         <div className={cn(SECTION, "p-6")}>
           <p className="text-sm leading-relaxed text-navy/75">
-            Document upload needs the Pluto API. Set <code className="font-mono">NEXT_PUBLIC_API_BASE_URL</code> in{" "}
+            Document upload needs the CGSO-RAG API. Set <code className="font-mono">NEXT_PUBLIC_API_BASE_URL</code> in{" "}
             <code className="font-mono">frontend/.env.local</code> and restart the web app. The in-browser demo answers
             from a small built-in set of passages instead.
           </p>

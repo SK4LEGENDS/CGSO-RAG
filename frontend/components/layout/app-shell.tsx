@@ -98,7 +98,7 @@ export function AppShell({
     <div className="flex min-h-dvh bg-cream">
       <aside className="sticky top-0 hidden h-dvh w-[248px] shrink-0 flex-col border-r border-bone/80 bg-cream-deep/35 px-3 lg:flex">
         <div className="flex h-[60px] items-center px-1">
-          <Logo href="/chat" />
+          <Logo href="/" />
         </div>
         <div className="mt-2 flex-1">
           <NavList />
@@ -110,7 +110,7 @@ export function AppShell({
 
       <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} label="Navigation" side="left" className="bg-cream-deep px-3">
         <div className="flex h-[60px] items-center px-1">
-          <Logo href="/chat" />
+          <Logo href="/" />
         </div>
         <div className="mt-2 flex-1">
           <NavList onNavigate={() => setMenuOpen(false)} />
@@ -130,7 +130,7 @@ export function AppShell({
           >
             <MenuIcon aria-hidden="true" className="size-5" />
           </button>
-          <Logo href="/chat" />
+          <Logo href="/" />
         </header>
 
         <main key={pathname} className="animate-fade-up mx-auto w-full max-w-4xl flex-1 px-5 py-8 sm:px-8 sm:py-12">

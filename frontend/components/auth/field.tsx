@@ -67,6 +67,8 @@ export function PasswordField({
         <Input
           id={fieldId}
           type={visible ? "text" : "password"}
+          // Lets the sign-in mascot tell the password field apart even while it is shown as text.
+          data-secret=""
           invalid={Boolean(error)}
           aria-describedby={error ? errorId : undefined}
           className={cn("pr-11", className)}

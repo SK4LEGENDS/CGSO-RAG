@@ -77,7 +77,7 @@ export function ChatWorkspace({ initialId }: { initialId?: string } = {}) {
   const { user, signOut } = useAuth();
   // The greeting depends on the clock and the signed-in name, so it is set after mount
   // to keep the server and client markup identical.
-  const [greeting, setGreeting] = useState("Welcome to Pluto");
+  const [greeting, setGreeting] = useState("Welcome to CGSO-RAG");
   useEffect(() => {
     const hour = new Date().getHours();
     const part = hour < 5 ? "Good evening" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -728,7 +728,7 @@ export function ChatWorkspace({ initialId }: { initialId?: string } = {}) {
           modeLabel={engine.id === "remote" ? "FastAPI backend" : "in-browser mock pipeline"}
           disabledReason={
             apiStatus.state === "offline"
-              ? "The Pluto API is offline. Start the backend to ask questions."
+              ? "The CGSO-RAG API is offline. Start the backend to ask questions."
               : apiStatus.state === "failed"
                 ? "The model failed to load, so questions cannot be answered."
                 : undefined

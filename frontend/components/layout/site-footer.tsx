@@ -10,7 +10,7 @@ import { isRemoteEnabled } from "@/lib/chat/remote-engine";
 /*
  * Site footer, adapted from the "Footer 21" layout: hatched side bands, a four-cell link row,
  * a centred pitch with links either side, and the wordmark set huge in a tiled coral pattern.
- * Colours come from Pluto's tokens; links with no destination yet are marked "soon".
+ * Colours come from the CGSO-RAG tokens; links with no destination yet are marked "soon".
  */
 
 interface FooterLink {
@@ -27,9 +27,9 @@ const TOP_LINKS: FooterLink[] = [
 ];
 
 const LEFT_LINKS: FooterLink[] = [
-  { label: "How it works", href: "/#how-it-works" },
-  { label: "Features", href: "/#features" },
-  { label: "Benchmarks", href: "/#benchmarks" },
+  { label: "How it works", href: "/how-it-works" },
+  { label: "Features", href: "/features" },
+  { label: "Benchmarks", href: "/benchmarks" },
 ];
 
 const RIGHT_LINKS: FooterLink[] = [
@@ -187,8 +187,8 @@ export function SiteFooter() {
 
           {/* Wordmark and fine print */}
           <div className="flex flex-col items-center justify-center gap-8 px-4 pb-8 pt-10 md:px-8 lg:px-12">
-            <motion.div variants={giant} className="flex w-full max-w-[800px] justify-center">
-              <svg className="h-auto w-full select-none" viewBox="0 0 420 120" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Pluto">
+            <motion.div variants={giant} className="flex w-full max-w-[1040px] justify-center">
+              <svg className="h-auto w-full select-none" viewBox="0 0 900 130" preserveAspectRatio="xMidYMid meet" role="img" aria-label="CGSO-RAG">
                 <defs>
                   <pattern id={patternId} x="0" y="0" width="16" height="16" patternUnits="userSpaceOnUse">
                     {TILE.flatMap((row, y) =>
@@ -198,15 +198,15 @@ export function SiteFooter() {
                 </defs>
                 <text
                   x="50%"
-                  y="104"
+                  y="110"
                   textAnchor="middle"
                   fill={`url(#${patternId})`}
-                  fontSize="128"
+                  fontSize="138"
                   fontWeight="600"
-                  letterSpacing="-6"
+                  letterSpacing="-4"
                   style={{ fontFamily: "var(--font-fraunces), Georgia, serif" }}
                 >
-                  Pluto
+                  CGSO-RAG
                 </text>
               </svg>
             </motion.div>
@@ -215,7 +215,7 @@ export function SiteFooter() {
               variants={rise}
               className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-center text-[12px] text-ink-muted md:text-[13px]"
             >
-              <span>© 2026 Pluto</span>
+              <span>© 2026 CGSO-RAG</span>
               <span aria-hidden="true">/</span>
               <span>VIT · Main Project</span>
               <span aria-hidden="true">/</span>
@@ -223,7 +223,7 @@ export function SiteFooter() {
               <span aria-hidden="true">/</span>
               <span className="inline-flex items-center gap-1.5">
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-accept" />
-                {remote ? "Answers from the Pluto API" : "In-browser demo"}
+                {remote ? "Answers from the CGSO-RAG API" : "In-browser demo"}
               </span>
             </motion.div>
           </div>
