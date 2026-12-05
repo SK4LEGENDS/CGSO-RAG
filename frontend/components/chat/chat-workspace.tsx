@@ -528,6 +528,15 @@ export function ChatWorkspace({ initialId }: { initialId?: string } = {}) {
     onSelectSource: (source: SourceRef) => setDrawerSource(source),
   };
 
+  /** Set the document scope of the active chat, or of the chat about to be started. */
+  const setScope = (next: string[]) => {
+    if (activeId && sessions.some((session) => session.id === activeId)) {
+      setSessions((previous) => previous.map((session) => (session.id === activeId ? { ...session, sources: next } : session)));
+    } else {
+      setDraftScope(next);
+    }
+  };
+
   return (
     <div className="flex h-dvh overflow-hidden bg-cream">
       <aside className="hidden w-[272px] shrink-0 border-r border-bone/80 bg-cream-deep/35 lg:flex">
@@ -733,23 +742,20 @@ export function ChatWorkspace({ initialId }: { initialId?: string } = {}) {
                 ? "The model failed to load, so questions cannot be answered."
                 : undefined
           }
+          thresholds={thresholds}
+          onThresholdsChange={setThresholds}
+          scope={scopeOf(activeId, sessions, draftScope)}
+          onMention={
+            engine.id === "remote" && !streaming
+              ? (source) => {
+                  const current = scopeOf(activeId, sessions, draftScope);
+                  if (!current.includes(source)) setScope([...current, source]);
+                }
+              : undefined
+          }
           toolbar={
             engine.id === "remote" ? (
-              <DocumentScope
-                selected={scopeOf(activeId, sessions, draftScope)}
-                disabled={streaming}
-                onChange={(next) => {
-                  if (activeId && sessions.some((session) => session.id === activeId)) {
-                    setSessions((previous) =>
-                      previous.map((session) =>
-                        session.id === activeId ? { ...session, sources: next } : session,
-                      ),
-                    );
-                  } else {
-                    setDraftScope(next);
-                  }
-                }}
-              />
+              <DocumentScope selected={scopeOf(activeId, sessions, draftScope)} disabled={streaming} onChange={setScope} />
             ) : null
           }
         />
