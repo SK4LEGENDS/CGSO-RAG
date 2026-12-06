@@ -9,8 +9,10 @@ against the passages, and the Reader writes the summary when the check fails.
 
 from __future__ import annotations
 
+import logging
 import re
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +21,8 @@ import httpx
 from cgso_rag.core.local_server import LocalServer
 
 MODEL_NAME = "ncm-xsum"
+
+logger = logging.getLogger(__name__)
 
 _SUMMARY_REQUEST = re.compile(
     r"\b(summar(y|ise|ize|ies|ising|izing)|overview|gist|tl;?dr)\b"
@@ -140,12 +144,19 @@ class NCMClient:
         self._server.ensure_running()
 
     async def summarise(self, text: str) -> NCMSummary:
+        started = time.perf_counter()
         try:
             async with httpx.AsyncClient(timeout=self.timeout_s, transport=self.transport) as client:
                 response = await client.post(f"{self.base_url}/summarize", json={"text": text})
                 response.raise_for_status()
                 body = response.json()
         except Exception as error:  # noqa: BLE001 - provider errors are opaque
+            logger.warning(
+                "ncm-server failed after %.0f ms: %s",
+                (time.perf_counter() - started) * 1000,
+                f"{type(error).__name__}: {error}".strip(": "),
+                extra={"provider": "ncm-server"},
+            )
             raise NCMError(f"NCM request failed: {error}") from error
         return NCMSummary(
             text=str(body.get("summary") or "").strip(),

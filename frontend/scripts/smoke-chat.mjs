@@ -32,15 +32,7 @@ try {
     await cdp.evaluate('document.body.innerText.includes("Ask anything, or add a document")'),
   );
 
-  await cdp.evaluate(`
-    (() => {
-      const button = [...document.querySelectorAll("button")].find((node) =>
-        node.textContent.trim().startsWith("How is the confidence score computed"),
-      );
-      button?.click();
-      return Boolean(button);
-    })()
-  `);
+  await cdp.ask("How is the confidence score computed?");
 
   const answered = await cdp.waitFor('document.querySelector("[data-gate-panel]") !== null', 45000);
   check("answer streams and is scored", answered);
@@ -146,15 +138,7 @@ try {
   );
 
   // Stop mid-stream.
-  await cdp.evaluate(`
-    (() => {
-      const button = [...document.querySelectorAll("button")].find((node) =>
-        node.textContent.trim().startsWith("Why not just retrieve"),
-      );
-      button?.click();
-      return Boolean(button);
-    })()
-  `);
+  await cdp.ask("Why not just retrieve documents for every query?");
   await sleep(1400);
   await cdp.evaluate(
     '[...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Stop generating")?.click()',

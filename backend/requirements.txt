@@ -1,7 +1,7 @@
 fastapi==0.115.14
 uvicorn[standard]==0.35.0
 pydantic==2.11.10
-pydantic-settings==2.11.0
+pydantic-settings==2.16.4
 PyYAML==6.0.3
 python-dotenv==1.2.4
 httpx==0.28.1
@@ -21,3 +21,14 @@ accelerate==1.15.0
 torch==2.15.0
 # RSI-Jev: the gate's routing model (code MIT, weights Apache-2.0), pinned to the commit we tested
 rsi-jev @ git+https://github.com/Shanghua-Gao/RSI-Jev@dac39c02d91c4192464b9af3320f162d5771bb45
+# Layer 1 document reading (cgso_rag/ingest/engine.py): Docling layout + TableFormer (MIT code,
+# Apache-2.0/CDLA weights), RapidOCR with PP-OCRv6 (Apache-2.0), and the format libraries.
+# Weights: python -m scripts.download_model --only docling
+docling==2.156.0
+rapidocr==3.10.0
+onnxruntime==1.31.1
+pymupdf==2.1
+python-docx==1.2.0
+python-pptx==1.0.2
+openpyxl==3.1.5
+pillow==13.0.0

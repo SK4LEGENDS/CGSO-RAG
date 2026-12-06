@@ -13,7 +13,10 @@ The optimizer, the API and the scripts talk to `Store`, never to LanceDB directl
 
 from __future__ import annotations
 
+import functools
 import json
+import logging
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +26,34 @@ import pyarrow as pa
 
 from cgso_rag.config import StorageConfig, Thresholds
 from cgso_rag.core.types import PipelineResult
+
+logger = logging.getLogger(__name__)
+
+SLOW_WRITE_MS = 200
+
+
+def _timed_write(method):  # noqa: ANN001, ANN202
+    """Log a write that holds the caller longer than SLOW_WRITE_MS.
+
+    The API calls the store from async routes, so a slow LanceDB write blocks the event loop.
+    """
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        started = time.perf_counter()
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            if elapsed_ms >= SLOW_WRITE_MS:
+                logger.info(
+                    "slow store write: %s took %.0f ms",
+                    method.__name__,
+                    elapsed_ms,
+                    extra={"operation": method.__name__, "duration_ms": round(elapsed_ms, 1)},
+                )
+
+    return wrapper
 
 QUERY_LOG = "query_log"
 
@@ -151,6 +182,7 @@ class Store:
 
     # ----------------------------------------------------------------- queries
 
+    @_timed_write
     def record_request(self, result: PipelineResult) -> None:
         log = self._table(QUERY_LOG)
         log.delete(f"trace_id = {_lit(result.trace_id)}")
@@ -183,6 +215,7 @@ class Store:
         )
         return _public_row(rows[0]) if rows else None
 
+    @_timed_write
     def record_feedback(self, trace_id: str, correct: bool, source: str = "user") -> bool:
         if self.get_request(trace_id) is None:
             return False
@@ -240,6 +273,7 @@ class Store:
                 continue
         return loaded
 
+    @_timed_write
     def save_thresholds(self, query_class: str, thresholds: Thresholds) -> None:
         table = self._table("thresholds")
         table.delete(f"query_class = {_lit(query_class)}")
@@ -257,6 +291,7 @@ class Store:
 
     # ---------------------------------------------------------- security log
 
+    @_timed_write
     def log_security(self, entries: list[dict]) -> None:
         if not entries:
             return
@@ -288,6 +323,7 @@ class Store:
             return self.db.create_table("chunks", schema=chunks_schema(dim))
         return self._table("chunks")
 
+    @_timed_write
     def replace_chunks(self, rows: list[dict], *, dim: int, origin: str, source: str) -> None:
         """Replace every chunk of one (origin, source) document with `rows`."""
         table = self.chunk_table(dim)
@@ -295,6 +331,7 @@ class Store:
         if rows:
             table.add(rows)
 
+    @_timed_write
     def delete_source(self, origin: str, source: str) -> int:
         """Remove one document's chunks. Returns how many chunks were removed."""
         if "chunks" not in self.table_names():

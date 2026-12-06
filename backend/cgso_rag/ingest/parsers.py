@@ -1,22 +1,27 @@
-"""Parsers: one function per file family, each returning a ParsedDocument.
+"""Parsers: the router, the light text-format parsers, and the hand-off to the document engine.
 
-The router picks a parser from the file extension. Parsers only extract; they never
-decide what is safe (that is sanitize.py) or how text is split (that is chunking.py).
-PDFs use PyMuPDF for text, fonts, colours and figure pixels. Docling (structure-aware
-layout) is not installed here; the PyMuPDF path is the one that runs.
+The router picks a reader from the file extension. Text formats (Markdown, plain text,
+HTML, CSV) are parsed here. Binary formats (PDF, Word, PowerPoint, Excel, PNG, JPG) go to
+the document engine (engine.py: Docling layout and table models, RapidOCR, hidden-text
+checks). Readers only extract; they never decide what is safe (that is sanitize.py) or
+how text is split (that is chunking.py).
 """
 
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from cgso_rag.ingest.blocks import ContentBlock, ParsedDocument
+
+if TYPE_CHECKING:
+    from cgso_rag.config import AppConfig
+    from cgso_rag.ingest.engine import Progress
 
 SUPPORTED = {
     ".pdf": "pdf",
@@ -33,6 +38,7 @@ SUPPORTED = {
     ".jpeg": "image",
 }
 
+ENGINE_KINDS = {"pdf", "docx", "pptx", "xlsx", "image"}  # read by the document engine
 TABLE_ROW_GROUP = 25  # rows per table block; headers are repeated in every group
 
 
@@ -56,29 +62,29 @@ def route(filename: str) -> Route:
 
 
 def parse_bytes(
-    name: str, data: bytes, kind: str | None = None, *, image_dir: Path | None = None
+    name: str,
+    data: bytes,
+    kind: str | None = None,
+    *,
+    image_dir: Path | None = None,
+    config: AppConfig | None = None,
+    progress: Progress | None = None,
 ) -> ParsedDocument:
     kind = kind or route(name).kind
+    if kind in ENGINE_KINDS:
+        from cgso_rag.config import load_config
+        from cgso_rag.ingest.engine import DocumentEngine
+
+        engine = DocumentEngine(config or load_config())
+        return engine.read(name, data, kind, image_dir=image_dir, progress=progress)
     text = lambda: data.decode("utf-8", errors="replace")  # noqa: E731 - tiny local helper
-    if kind == "pdf":
-        return _pdf(name, data, image_dir)
-    if kind == "docx":
-        return _docx(name, data)
-    if kind == "pptx":
-        return _pptx(name, data)
     if kind == "html":
         return _html(name, text())
-    if kind == "text":
+    if kind in ("text", "markdown"):
         # Plain text files often carry markdown headings and lists; parse them the same way.
-        return _markdown(name, text())
-    if kind == "markdown":
         return _markdown(name, text())
     if kind == "csv":
         return _csv(name, data.decode("utf-8-sig", errors="replace"))
-    if kind == "xlsx":
-        return _xlsx(name, data)
-    if kind == "image":
-        return _image(name, data, image_dir)
     raise UnsupportedFile(name)
 
 
@@ -169,7 +175,7 @@ def _render_table(header: list[str], rows: list[list[str]], caption: str | None)
     return "\n".join(lines)
 
 
-# ------------------------------------------------------------------ CSV / XLSX
+# ------------------------------------------------------------------ CSV
 
 
 def _csv(name: str, text: str) -> ParsedDocument:
@@ -177,26 +183,6 @@ def _csv(name: str, text: str) -> ParsedDocument:
     if not matrix:
         return ParsedDocument(source=name, blocks=[])
     return ParsedDocument(source=name, blocks=_grouped_table(matrix, caption=name))
-
-
-def _xlsx(name: str, data: bytes) -> ParsedDocument:
-    from openpyxl import load_workbook
-
-    workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    blocks: list[ContentBlock] = []
-    try:
-        for sheet in workbook.worksheets:
-            matrix = [
-                ["" if cell is None else str(cell) for cell in row]
-                for row in sheet.iter_rows(values_only=True)
-                if any(cell is not None and str(cell).strip() for cell in row)
-            ]
-            if matrix:
-                blocks.append(ContentBlock("heading", f"{name}: sheet {sheet.title}", level=2))
-                blocks.extend(_grouped_table(matrix, caption=f"{name} / {sheet.title}"))
-    finally:
-        workbook.close()
-    return ParsedDocument(source=name, blocks=blocks)
 
 
 # ------------------------------------------------------------------ HTML
@@ -301,139 +287,3 @@ def _html(name: str, html: str) -> ParsedDocument:
     parser._flush()
     metadata = {key: value for key, value in parser.metadata.items() if value}
     return ParsedDocument(source=name, blocks=parser.blocks, metadata=metadata)
-
-
-# ------------------------------------------------------------------ DOCX / PPTX
-
-
-def _docx(name: str, data: bytes) -> ParsedDocument:
-    from docx import Document as DocxDocument
-
-    document = DocxDocument(io.BytesIO(data))
-    blocks: list[ContentBlock] = []
-    for paragraph in document.paragraphs:
-        text = paragraph.text.strip()
-        if not text:
-            continue
-        style = paragraph.style.name if paragraph.style is not None else ""
-        match = re.match(r"Heading (\d)", style or "")
-        if match:
-            blocks.append(ContentBlock("heading", text, level=int(match.group(1))))
-        elif (style or "").lower().startswith("title"):
-            blocks.append(ContentBlock("heading", text, level=1))
-        else:
-            blocks.append(ContentBlock("paragraph", text))
-    for table in document.tables:
-        matrix = [[cell.text.strip() for cell in row.cells] for row in table.rows]
-        if matrix:
-            blocks.extend(_grouped_table(matrix, caption=None))
-    core = document.core_properties
-    metadata = {k: v for k, v in {"author": core.author, "title": core.title, "subject": core.subject}.items() if v}
-    return ParsedDocument(source=name, blocks=blocks, metadata=metadata)
-
-
-def _pptx(name: str, data: bytes) -> ParsedDocument:
-    from pptx import Presentation
-
-    presentation = Presentation(io.BytesIO(data))
-    blocks: list[ContentBlock] = []
-    for index, slide in enumerate(presentation.slides, start=1):
-        title_shape = slide.shapes.title
-        title = title_shape.text.strip() if title_shape is not None and title_shape.has_text_frame else ""
-        if title:
-            blocks.append(ContentBlock("heading", title, level=2, page=index))
-        for shape in slide.shapes:
-            if title_shape is not None and shape.shape_id == title_shape.shape_id:
-                continue
-            if shape.has_text_frame:
-                for paragraph in shape.text_frame.paragraphs:
-                    text = "".join(run.text for run in paragraph.runs).strip()
-                    if text:
-                        blocks.append(ContentBlock("paragraph", text, page=index))
-            if getattr(shape, "has_table", False) and shape.has_table:
-                matrix = [[cell.text.strip() for cell in row.cells] for row in shape.table.rows]
-                blocks.extend(_grouped_table(matrix, caption=f"{name} slide {index}"))
-    core = presentation.core_properties
-    metadata = {k: v for k, v in {"author": core.author, "title": core.title}.items() if v}
-    return ParsedDocument(source=name, blocks=blocks, metadata=metadata)
-
-
-# ------------------------------------------------------------------ PDF
-
-PDF_METADATA_KEYS = ("author", "title", "subject", "keywords", "creator", "producer")
-
-
-def _pdf(name: str, data: bytes, image_dir: Path | None) -> ParsedDocument:
-    import pymupdf
-
-    document = pymupdf.open(stream=data, filetype="pdf")
-    try:
-        metadata = {
-            key: value
-            for key, value in (document.metadata or {}).items()
-            if value and key in PDF_METADATA_KEYS
-        }
-        stem = hashlib.sha1(data).hexdigest()[:12]
-
-        lines: list[tuple[str, float, int, int]] = []  # text, size, colour, page
-        for page in document:
-            for block in page.get_text("dict")["blocks"]:
-                if block.get("type") != 0:
-                    continue
-                for line in block["lines"]:
-                    spans = [s for s in line["spans"] if s["text"].strip()]
-                    if spans:
-                        text = "".join(s["text"] for s in spans).strip()
-                        size = max(s["size"] for s in spans)
-                        lines.append((text, size, spans[0]["color"], page.number + 1))
-
-        sizes = sorted(size for _, size, _, _ in lines)
-        body_size = sizes[len(sizes) // 2] if sizes else 10.0
-        blocks: list[ContentBlock] = []
-        for text, size, colour, number in lines:
-            kind = "heading" if size >= body_size * 1.25 and len(text) < 140 else "paragraph"
-            blocks.append(
-                ContentBlock(
-                    kind,  # type: ignore[arg-type]
-                    text,
-                    page=number,
-                    level=2 if kind == "heading" else None,
-                    font_size=size,
-                    color=colour,
-                )
-            )
-
-        if image_dir is not None:
-            for page in document:
-                for index, info in enumerate(page.get_image_info(xrefs=True)):
-                    xref = info.get("xref", 0)
-                    bbox = info["bbox"]
-                    if not xref or min(bbox[2] - bbox[0], bbox[3] - bbox[1]) < 80:
-                        continue
-                    extracted = document.extract_image(xref)
-                    image_dir.mkdir(parents=True, exist_ok=True)
-                    path = image_dir / f"{stem}-p{page.number + 1}-{index}.{extracted['ext']}"
-                    path.write_bytes(extracted["image"])
-                    blocks.append(
-                        ContentBlock(
-                            "figure",
-                            f"Figure on page {page.number + 1}",
-                            page=page.number + 1,
-                            image_path=str(path),
-                        )
-                    )
-        return ParsedDocument(source=name, blocks=blocks, metadata=metadata)
-    finally:
-        document.close()
-
-
-def _image(name: str, data: bytes, image_dir: Path | None) -> ParsedDocument:
-    path = None
-    if image_dir is not None:
-        image_dir.mkdir(parents=True, exist_ok=True)
-        target = image_dir / f"{hashlib.sha1(data).hexdigest()[:12]}-{Path(name).name}"
-        target.write_bytes(data)
-        path = str(target)
-    # No captioner is wired yet (Moondream2 is not installed); the caption is the file name.
-    label = Path(name).stem.replace("_", " ").replace("-", " ")
-    return ParsedDocument(source=name, blocks=[ContentBlock("figure", f"Image {label}", image_path=path)])

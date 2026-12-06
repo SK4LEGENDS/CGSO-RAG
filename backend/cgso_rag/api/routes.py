@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -24,8 +25,9 @@ from cgso_rag.config import Thresholds
 from cgso_rag.core.pipeline import run_with_timeout
 from cgso_rag.core.types import PipelineResult
 from cgso_rag.indexing import retriever_from_table
-from cgso_rag.ingest.parsers import UnsupportedFile
+from cgso_rag.ingest.parsers import UnsupportedFile, route
 from cgso_rag.ingest.pipeline import ingest_bytes
+from cgso_rag.observability import bind as bind_log_context
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -38,37 +40,48 @@ def _threshold_rows(optimizer) -> dict[str, ThresholdRow]:  # noqa: ANN001
     }
 
 
-async def _execute(app, payload: QueryRequest, on_event=None) -> PipelineResult:  # noqa: ANN001
+def _assign_trace_id(request: Request, payload: QueryRequest) -> str:
+    """Fix the run's trace_id before it starts, so the response can carry it as X-Trace-Id
+    (the stream's headers go out before the pipeline has done anything)."""
+    trace_id = payload.trace_id or uuid.uuid4().hex
+    request.state.trace_id = trace_id
+    return trace_id
+
+
+async def _execute(app, payload: QueryRequest, trace_id: str, on_event=None) -> PipelineResult:  # noqa: ANN001
     override = payload.threshold_override()
-    result = await run_with_timeout(
-        app.state.pipeline,
-        payload.question,
-        trace_id=payload.trace_id,
-        threshold_override=Thresholds(high=override.high, mid=override.mid, low=override.low)
-        if override
-        else None,
-        on_event=on_event,
-        scope=payload.sources or None,
-    )
-    app.state.store.record_request(result)
-
-    # Weak automatic label: verification is itself evidence about correctness.
-    if result.action == "verify" and result.claims:
-        all_supported = all(claim.supported for claim in result.claims)
-        app.state.store.record_feedback(result.trace_id, all_supported, source="verify")
-        app.state.tso.update(
-            result.query_class,
-            result.confidence,
-            all_supported,
-            weight=0.5,
+    # Bound here, not only in the pipeline: the store and TSO lines below belong to the run too.
+    with bind_log_context(trace_id=trace_id):
+        result = await run_with_timeout(
+            app.state.pipeline,
+            payload.question,
+            trace_id=trace_id,
+            threshold_override=Thresholds(high=override.high, mid=override.mid, low=override.low)
+            if override
+            else None,
+            on_event=on_event,
+            scope=payload.sources or None,
         )
+        app.state.store.record_request(result)
 
-    return result
+        # Weak automatic label: verification is itself evidence about correctness.
+        if result.action == "verify" and result.claims:
+            all_supported = all(claim.supported for claim in result.claims)
+            app.state.store.record_feedback(result.trace_id, all_supported, source="verify")
+            app.state.tso.update(
+                result.query_class,
+                result.confidence,
+                all_supported,
+                weight=0.5,
+            )
+
+        return result
 
 
 @router.post("/query", response_model=QueryResponse)
 async def query(payload: QueryRequest, request: Request) -> QueryResponse:
-    result = await _execute(request.app, payload)
+    trace_id = _assign_trace_id(request, payload)
+    result = await _execute(request.app, payload, trace_id)
     return QueryResponse.from_result(result)
 
 
@@ -89,6 +102,7 @@ async def query_stream(
         sources=sources or None,
     )
     app = request.app
+    trace_id = _assign_trace_id(request, payload)
     queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
 
     async def on_event(stage: str, data: dict[str, Any]) -> None:
@@ -96,7 +110,7 @@ async def query_stream(
 
     async def run() -> None:
         try:
-            result = await _execute(app, payload, on_event=on_event)
+            result = await _execute(app, payload, trace_id, on_event=on_event)
             await queue.put(
                 {
                     "event": "result",
@@ -104,7 +118,7 @@ async def query_stream(
                 }
             )
         except Exception as error:  # noqa: BLE001 - surfaced to the client as an SSE error
-            logger.exception("streaming query failed")
+            logger.exception("streaming query failed", extra={"trace_id": trace_id})
             await queue.put({"event": "error", "payload": {"message": str(error)}})
         finally:
             await queue.put({"event": "end", "payload": {}})
@@ -137,8 +151,11 @@ async def feedback(
     if row is None:
         raise HTTPException(status_code=404, detail="unknown trace_id")
 
+    request.state.trace_id = payload.trace_id
+
     def apply() -> None:
-        app.state.tso.record_outcome(payload.trace_id, payload.correct, source=payload.source)
+        with bind_log_context(trace_id=payload.trace_id):
+            app.state.tso.record_outcome(payload.trace_id, payload.correct, source=payload.source)
 
     background.add_task(apply)
 
@@ -192,39 +209,107 @@ def refresh_retriever(app) -> None:  # noqa: ANN001
     pipeline.embedder = retriever.embedder
 
 
-@router.post("/ingest")
-async def ingest(request: Request, file: UploadFile = File(...)) -> dict:
-    """Layer 1: parse, sanitize, chunk and index one document."""
-    app = request.app
-    config = app.state.config
+async def _read_upload(request: Request, file: UploadFile) -> tuple[str, bytes]:
+    """The upload's safe file name and bytes, after the size, emptiness and type checks."""
+    config = request.app.state.config
     name = Path(file.filename or "upload").name
     data = await file.read(config.ingest.max_upload_mb * 1024 * 1024 + 1)
     if len(data) > config.ingest.max_upload_mb * 1024 * 1024:
+        logger.warning("upload rejected: %s is over %d MB", name, config.ingest.max_upload_mb)
         raise HTTPException(status_code=413, detail=f"file is larger than {config.ingest.max_upload_mb} MB")
     if not data:
         raise HTTPException(status_code=400, detail="file is empty")
-
     try:
-        report = await asyncio.to_thread(
-            ingest_bytes,
-            name,
-            data,
-            store=app.state.store,
-            embedder=app.state.embedder,
-            config=config,
-            origin="upload",
-        )
+        route(name)
     except UnsupportedFile as error:
+        logger.warning("upload rejected: %s", error, extra={"document": name})
         raise HTTPException(status_code=415, detail=str(error)) from error
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+    return name, data
 
+
+def _ingest_now(app, name: str, data: bytes, progress=None):  # noqa: ANN001, ANN202
+    """Read, sanitize and index one upload, keep the original, and refresh retrieval."""
+    config = app.state.config
+    report = ingest_bytes(
+        name,
+        data,
+        store=app.state.store,
+        embedder=app.state.embedder,
+        config=config,
+        origin="upload",
+        progress=progress,
+    )
     upload_dir = config.resolve(config.ingest.upload_dir)
     upload_dir.mkdir(parents=True, exist_ok=True)
     (upload_dir / name).write_bytes(data)
+    refresh_retriever(app)
+    return report
 
-    await asyncio.to_thread(refresh_retriever, app)
+
+def _error_status(error: Exception) -> int:
+    if isinstance(error, UnsupportedFile):
+        return 415
+    if isinstance(error, ValueError):
+        return 422
+    return 500
+
+
+@router.post("/ingest")
+async def ingest(request: Request, file: UploadFile = File(...)) -> dict:
+    """Layer 1: read, sanitize, chunk and index one document, answering when it is done.
+
+    Scanned documents can take minutes; the web app uses POST /ingest/jobs instead."""
+    name, data = await _read_upload(request, file)
+    try:
+        report = await asyncio.to_thread(_ingest_now, request.app, name, data)
+    except ValueError as error:  # UnsupportedFile is a ValueError too
+        logger.warning("upload rejected: %s", error, extra={"document": name})
+        raise HTTPException(status_code=_error_status(error), detail=str(error)) from error
     return report.as_dict()
+
+
+@router.post("/ingest/jobs", status_code=202)
+async def ingest_job(request: Request, file: UploadFile = File(...)) -> dict:
+    """Queue one document for ingest and return at once; follow it at /ingest/jobs/{jobId}."""
+    app = request.app
+    name, data = await _read_upload(request, file)
+    job = app.state.ingest_jobs.submit(
+        name,
+        lambda progress: _ingest_now(app, name, data, progress),
+        error_status=_error_status,
+    )
+    return job.as_dict()
+
+
+@router.get("/ingest/jobs/{job_id}")
+async def ingest_job_status(job_id: str, request: Request) -> dict:
+    job = request.app.state.ingest_jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="no ingest job with that id")
+    return job.as_dict()
+
+
+@router.get("/ingest/jobs/{job_id}/events")
+async def ingest_job_events(job_id: str, request: Request) -> EventSourceResponse:
+    """Server-sent events: the job's state on every change, ending when it is done or failed."""
+    jobs = request.app.state.ingest_jobs
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="no ingest job with that id")
+
+    async def generator():  # noqa: ANN202
+        seen = -1
+        while True:
+            if await request.is_disconnected():
+                return
+            if job.version != seen:
+                seen = job.version
+                yield {"event": "job", "data": json.dumps(job.as_dict())}
+                if job.terminal:
+                    return
+            await asyncio.to_thread(jobs.wait_for_change, job, seen, 1.0)
+
+    return EventSourceResponse(generator())
 
 
 @router.get("/sources")
@@ -239,6 +324,7 @@ async def delete_source(source: str, request: Request) -> dict:
     removed = app.state.store.delete_source("upload", Path(source).name)
     if removed == 0:
         raise HTTPException(status_code=404, detail="no uploaded document with that name")
+    logger.info("removed %s from the library (%d chunks)", Path(source).name, removed)
     await asyncio.to_thread(refresh_retriever, app)
     return {"source": source, "removedChunks": removed}
 

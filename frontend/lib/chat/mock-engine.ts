@@ -304,13 +304,6 @@ export async function streamMockAnswer({
   };
 }
 
-export const SUGGESTED_PROMPTS = [
-  "How is the confidence score computed?",
-  "Why not just retrieve documents for every query?",
-  "Which models does the pipeline route between?",
-  "What is retrieval-augmented generation?",
-];
-
 export function titleFromQuery(query: string): string {
   const clean = query.replace(/\s+/g, " ").trim();
   if (clean.length <= 48) return clean;

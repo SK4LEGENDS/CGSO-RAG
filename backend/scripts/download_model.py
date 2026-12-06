@@ -4,11 +4,14 @@
     python -m scripts.download_model --only mistral
     python -m scripts.download_model --only rsi-jev
     python -m scripts.download_model --only ncm
+    python -m scripts.download_model --only docling
 
 Targets (relative to backend/):
     models/mistral   mistralai/Mistral-7B-Instruct-v0.3   (generator, ~14 GB safetensors)
     models/rsi-jev   shgao/rsi-jev-v1.0-qwen3.5-0.8b      (router, text-only, CPU-sized)
     data/ncm/...     hazyresearch/ncm-checkpoints/xsum    (offline NCM arm)
+    models/docling   Docling layout (Heron) + TableFormer + RapidOCR PP-OCRv6 medium
+                     (document reading and OCR at ingest, ~0.9 GB)
 
 Notes for this machine (CPU only, no CUDA):
 * Mistral is loaded in bfloat16 on CPU. 4-bit loading (bitsandbytes) needs CUDA and is
@@ -47,9 +50,27 @@ TARGETS = {
 }
 
 
+def download_docling() -> Path:
+    """Layout, table-structure and OCR weights, in the folder `ingest.models_dir` points at."""
+    from docling.utils.model_downloader import download_models
+
+    local_dir = ROOT / "models" / "docling"
+    print(f"[docling] layout + TableFormer + RapidOCR -> {local_dir}")
+    download_models(
+        local_dir,
+        with_code_formula=False,
+        with_picture_classifier=False,
+        rapidocr_model_size="medium",
+        progress=True,
+    )
+    return local_dir
+
+
 def download(name: str) -> Path:
     from huggingface_hub import snapshot_download
 
+    if name == "docling":
+        return download_docling()
     target = TARGETS[name]
     print(f"[{name}] {target['repo']} -> {target['local_dir']}")
     snapshot_download(
@@ -64,10 +85,10 @@ def download(name: str) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--only", choices=sorted(TARGETS), default=None)
+    parser.add_argument("--only", choices=sorted([*TARGETS, "docling"]), default=None)
     args = parser.parse_args()
 
-    names = [args.only] if args.only else list(TARGETS)
+    names = [args.only] if args.only else [*TARGETS, "docling"]
     for name in names:
         try:
             download(name)

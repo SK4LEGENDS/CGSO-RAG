@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+logger = logging.getLogger("ncm-server")
 
 MAX_TEXT_CHARS = 20_000  # NCM reads 512 tokens; anything far past that is never seen
 
@@ -72,11 +75,12 @@ def make_handler(summariser):  # noqa: ANN001, ANN201
                 with lock:
                     status, payload = handle_summarize(summariser, body)
             except Exception as error:  # noqa: BLE001 - reported to the caller, server keeps running
+                logger.exception("summarisation failed")
                 status, payload = 500, {"error": f"summarisation failed: {error}"}
             self._send(status, payload)
 
         def log_message(self, format: str, *args) -> None:  # noqa: A002, ANN002
-            print(f"ncm-server {self.address_string()} {format % args}", flush=True)
+            logger.info("%s %s", self.address_string(), format % args)
 
     return Handler
 
@@ -90,10 +94,19 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     args = parser.parse_args()
+    # Its own minimal setup: this runs in .venv-ncm, which does not have the API's dependencies.
+    # stdout goes to the server log file the API opens for it (see core/local_server.py).
+    logging.basicConfig(
+        level=logging.INFO,
+        stream=sys.stdout,
+        format="%(asctime)s %(levelname)-7s %(name)s — %(message)s",
+        force=True,
+    )
+    logger.info("loading the NCM checkpoint from %s", args.checkpoint)
 
     summariser = NCMSummariser(args.checkpoint, args.config)  # loaded before /health answers
     server = ThreadingHTTPServer((args.host, args.port), make_handler(summariser))
-    print(f"ncm-server ready on http://{args.host}:{args.port}", flush=True)
+    logger.info("ready on http://%s:%d", args.host, args.port)
     server.serve_forever()
 
 

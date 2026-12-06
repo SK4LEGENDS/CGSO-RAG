@@ -41,15 +41,7 @@ try {
   );
   check("workspace empty state renders", emptyState === true);
 
-  await cdp.evaluate(`
-    (() => {
-      const button = [...document.querySelectorAll("button")].find((node) =>
-        node.textContent.trim().startsWith("How is the confidence score computed"),
-      );
-      button?.click();
-      return Boolean(button);
-    })()
-  `);
+  await cdp.ask("How is the confidence score computed?");
 
   const scored = await cdp.waitFor('document.querySelector("[data-gate-panel]") !== null', 60000);
   check("backend answer is scored in the panel", scored === true);

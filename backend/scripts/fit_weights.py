@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -23,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from cgso_rag.config import load_config  # noqa: E402
 from cgso_rag.core.store import Store  # noqa: E402
+from cgso_rag.observability import configure_logging  # noqa: E402
 
 FEATURES = ("ets", "scs", "rsg")
 MIN_SAMPLES = 8
@@ -47,6 +49,7 @@ def main() -> None:
     args = parser.parse_args()
 
     config = load_config()
+    configure_logging(config.observability, log_file=None, level=os.getenv("CGSO_LOG_LEVEL", "WARNING"))
     store = Store(config.storage)
     store.init()
 

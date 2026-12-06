@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from cgso_rag.bootstrap import build_components  # noqa: E402
 from cgso_rag.config import Thresholds, load_config  # noqa: E402
 from cgso_rag.core.types import ClaimCheck, Source  # noqa: E402
 from cgso_rag.evaluation import best_scores  # noqa: E402
+from cgso_rag.observability import configure_logging  # noqa: E402
 from scripts.run_experiment import answers_for, load_dataset  # noqa: E402
 
 
@@ -50,6 +52,7 @@ async def main() -> None:
     args = parser.parse_args()
 
     base = load_config()
+    configure_logging(base.observability, log_file=None, level=os.getenv("CGSO_LOG_LEVEL", "WARNING"))
     rows = load_dataset(base.resolve(args.dataset))
     if args.limit:
         rows = rows[: args.limit]

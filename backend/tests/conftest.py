@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
+
+# Tests never write to data/logs; set before `cgso_rag.api.app` builds its module-level app.
+os.environ["CGSO_LOG_FILE"] = "none"
 
 from cgso_rag.bootstrap import Components, build_components
 from cgso_rag.config import AppConfig, load_config

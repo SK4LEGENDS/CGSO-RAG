@@ -23,15 +23,7 @@ try {
   await sleep(1200);
   await cdp.screenshot(join(OUT, "chat-empty.png"));
 
-  await cdp.evaluate(`
-    (() => {
-      const button = [...document.querySelectorAll("button")].find((node) =>
-        node.textContent.trim().startsWith("How is the confidence score computed"),
-      );
-      button?.click();
-      return Boolean(button);
-    })()
-  `);
+  await cdp.ask("How is the confidence score computed?");
 
   const scored = await cdp.waitFor('document.querySelector("[data-gate-panel]") !== null', 45000);
   console.log("scored:", scored);

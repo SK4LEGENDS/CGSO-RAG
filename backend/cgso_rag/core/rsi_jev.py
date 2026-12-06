@@ -191,6 +191,7 @@ class RSIJevHTTPRouter:
         cache_key = self._key("propose", state)
         cached = self.cache.get(cache_key)
         if cached is not None:
+            logger.debug("rsi-jev gate proposal from cache")
             return cached
 
         payload = {
@@ -311,12 +312,14 @@ class RSIJevHTTPRouter:
             self.last_error = f"{type(error).__name__}: {error}".strip(": ")
             # Any transport-level failure means the server is not there; stop
             # hammering it on every gate pass inside the request.
-            if isinstance(error, (httpx.TransportError, TimeoutError, ConnectionError)):
+            blocked = isinstance(error, (httpx.TransportError, TimeoutError, ConnectionError))
+            if blocked:
                 self._blocked_until = time.monotonic() + 30.0
             logger.warning(
-                "rsi-jev call failed after %.0fms: %s",
+                "rsi-jev call failed after %.0fms: %s%s",
                 (time.perf_counter() - started) * 1000,
                 self.last_error,
+                "; rule gate for the next 30 s" if blocked else "",
             )
             return None
 
@@ -362,8 +365,12 @@ class RSIJevInProcessRouter:
             # package resolves the name (alias or Hugging Face repo id) itself.
             local = Path(self.config.local_path)
             model = str(local.resolve()) if local.is_dir() else self.config.checkpoint
+            started = time.perf_counter()
             self._decider = Decider(model, device=self.config.device, dtype=self.config.dtype)
             self._load_error = None
+            logger.info(
+                "loaded RSI-Jev %s on %s in %.1f s", model, self.config.device, time.perf_counter() - started
+            )
         except Exception as error:  # noqa: BLE001 - optional dependency
             self._load_error = str(error)
             self._failed_at = time.monotonic()

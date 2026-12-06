@@ -48,7 +48,7 @@ try {
   await sleep(800);
 
   // Ask one question so there is something to export.
-  await cdp.evaluate('[...document.querySelectorAll("button")].find((b) => !b.closest("nav") && b.textContent.trim().startsWith("How is the confidence score computed"))?.click()');
+  await cdp.ask("How is the confidence score computed?");
   const answered = await cdp.waitFor('document.querySelector("[data-gate-panel]") !== null', 30000);
   if (!answered) {
     console.log(await cdp.evaluate(`JSON.stringify({ path: location.pathname, nav: performance.getEntriesByType("navigation")[0]?.type, theme: document.documentElement.dataset.theme, modal: document.querySelectorAll("[aria-modal]").length, msgs: document.querySelectorAll("[data-message-id]").length, text: document.body.innerText.slice(0, 300) })`));

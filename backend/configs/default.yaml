@@ -81,6 +81,14 @@ ingest:
   upload_dir: data/uploads
   image_dir: data/images
   max_upload_mb: 50
+  max_pages: 500
+  models_dir: models/docling        # Docling layout/table + RapidOCR weights (download_model --only docling)
+  ocr_model_size: medium            # medium: ~91% word recall on scans, ~15 s/page on CPU; small: ~79%, ~3 s/page
+  ocr_lang: [en]
+  ocr_min_confidence: 0.75          # OCR pages below this are reported as warnings
+  pages_per_batch: 4
+  visibility_check: true            # differential rendering: quarantine PDF text a reader cannot see
+  visibility_dpi: 144
 
 storage:
   lancedb_path: data/lancedb        # chunks, query_log, feedback, thresholds, security_log
@@ -89,3 +97,9 @@ server:
   cors_origins:
     - http://localhost:3000
     - http://127.0.0.1:3000
+
+observability:                      # env: CGSO_LOG_LEVEL, CGSO_LOG_FORMAT, CGSO_LOG_FILE, CGSO_LOG_CONTENT
+  log_level: INFO                   # DEBUG | INFO | WARNING | ERROR
+  log_format: text                  # console format: text | json (the file is always JSON lines)
+  log_file: data/logs/api.jsonl     # rotated at 10 MB x 5; null = console only
+  log_content: false                # true: questions/answers/passages are logged verbatim

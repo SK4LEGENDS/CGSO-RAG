@@ -37,6 +37,8 @@ from cgso_rag.core.types import (
     Source,
     TraceStep,
 )
+from cgso_rag.observability import bind as bind_log_context
+from cgso_rag.observability import redact
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +72,27 @@ class Budget:
 
     def elapsed_ms(self) -> int:
         return int((time.perf_counter() - self.started_at) * 1000)
+
+    def snapshot(self) -> dict[str, int]:
+        return {
+            "retrievals": self.retrievals,
+            "regenerations": self.regenerations,
+            "llm_calls": self.llm_calls,
+            "tokens": self.tokens,
+            "elapsed_ms": self.elapsed_ms(),
+        }
+
+
+# Trace steps whose detail quotes the question (see `redact`).
+_CONTENT_STEPS = {"classify", "regenerate"}
+
+
+def _log_llm_call(mode: str, tokens: int, started: float) -> None:
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    logger.debug(
+        "LLM %s: %d tokens in %.0f ms", mode, tokens, elapsed_ms,
+        extra={"llm_mode": mode, "tokens": tokens, "duration_ms": round(elapsed_ms, 1)},
+    )
 
 
 _BULLET = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+")
@@ -186,6 +209,7 @@ class Pipeline:
         try:
             summary = await self.ncm.summarise(text)
         except NCMError as error:
+            logger.warning("NCM unavailable, the Reader answers: %s", error)
             notes.append(f"NCM unavailable ({error}); the Reader answers")
             step("ncm", "NCM unavailable", "Reader answers")
             return None
@@ -199,6 +223,7 @@ class Pipeline:
                 "NCM summary",
                 f"coarse-to-fine draft in {summary.seconds:.1f} s · rejected: {problem} · Reader writes the summary",
             )
+            logger.info("NCM draft rejected: %s", problem, extra={"ncm_seconds": summary.seconds})
             notes.append(f'NCM draft rejected ({problem}): "{summary.text[:160]}"')
             return None
         check = await self.router.verify_claim(summary.text, sources)
@@ -213,6 +238,7 @@ class Pipeline:
         )
         if accepted:
             return summary.text, check
+        logger.info("NCM draft rejected by RSI-Jev: %s (%.2f)", verdict, check.score)
         notes.append(f'NCM draft rejected by RSI-Jev ({verdict}, {check.score:.2f}): "{summary.text[:160]}"')
         return None
 
@@ -246,8 +272,32 @@ class Pipeline:
         force_retrieval: bool = False,
         scope: list[str] | None = None,
     ) -> PipelineResult:
-        started = time.perf_counter()
         trace_id = trace_id or uuid.uuid4().hex
+        # Every log line written during this run carries the trace_id the UI and query_log show.
+        with bind_log_context(trace_id=trace_id):
+            return await self._run(
+                question,
+                trace_id=trace_id,
+                on_event=on_event,
+                threshold_override=threshold_override,
+                force_retrieval=force_retrieval,
+                scope=scope,
+            )
+
+    async def _run(
+        self,
+        question: str,
+        *,
+        trace_id: str,
+        on_event: EventCallback | None,
+        threshold_override: Thresholds | None,
+        force_retrieval: bool,
+        scope: list[str] | None,
+    ) -> PipelineResult:
+        started = time.perf_counter()
+        logger.debug(
+            "query started", extra={"question": redact(question), "scope": len(scope) if scope else 0}
+        )
         budget = Budget(
             max_retrievals=self.config.budgets.max_retrievals,
             max_regenerations=self.config.budgets.max_regenerations,
@@ -269,14 +319,27 @@ class Pipeline:
                     at_ms=int((time.perf_counter() - started) * 1000),
                 )
             )
+            # Rare entities and rewritten queries are words from the question; the rest is numbers.
+            logger.debug("%s · %s", label, redact(detail) if step_id in _CONTENT_STEPS else detail)
+
+        def limit(note: str) -> None:
+            """A budget or deadline cut the run short: a note for the answer, a warning for the log."""
+            notes.append(note)
+            logger.warning("%s", note, extra={"cost": budget.snapshot()})
+
+        emit_failed = False
 
         async def emit(stage: str, payload: dict[str, Any]) -> None:
+            nonlocal emit_failed
             if on_event is None:
                 return
             try:
                 await on_event(stage, {"trace_id": trace_id, **payload})
             except Exception:  # noqa: BLE001 - a dead consumer must not kill the request
-                logger.debug("event handler failed", exc_info=True)
+                # Once per run: a consumer that failed once usually fails for every token.
+                if not emit_failed:
+                    emit_failed = True
+                    logger.warning("event handler failed at stage %s; the run continues", stage, exc_info=True)
 
         # ---------------------------------------------------------- 1. classify
         classification = qcc.classify_query(
@@ -340,7 +403,7 @@ class Pipeline:
         while iteration < 6:
             iteration += 1
             if budget.expired():
-                notes.append("deadline reached; returning the best answer so far")
+                limit("deadline reached; returning the best answer so far")
                 abstained = True
                 break
 
@@ -368,7 +431,7 @@ class Pipeline:
                     },
                 )
             elif should_retrieve and not budget.can_retrieve():
-                notes.append("retrieval budget exhausted")
+                limit("retrieval budget exhausted")
                 abstained = True
 
             sources: list[Source] = retrieval.sources if retrieval else []
@@ -400,11 +463,12 @@ class Pipeline:
 
             # ------------------------------------------------------------ draft
             if not budget.can_call_llm():
-                notes.append("LLM call budget exhausted")
+                limit("LLM call budget exhausted")
                 abstained = True
                 break
 
             await emit("draft", {"iteration": iteration, "passages": len(sources)})
+            llm_started = time.perf_counter()
             draft = await self._draft(
                 GenerationRequest(
                     question=question,
@@ -417,6 +481,7 @@ class Pipeline:
             )
             budget.llm_calls += 1
             budget.tokens += draft.tokens
+            _log_llm_call("draft", draft.tokens, llm_started)
             answer = draft.text
             truncated = draft.tokens >= self.config.generation.max_tokens
             if truncated:
@@ -458,8 +523,9 @@ class Pipeline:
                 samples = max(0, self.config.confidence.scs_samples - 1)
                 for variant in range(1, samples + 1):
                     if not budget.can_call_llm() or budget.expired():
-                        notes.append("self-consistency sampling cut short by the budget")
+                        limit("self-consistency sampling cut short by the budget")
                         break
+                    llm_started = time.perf_counter()
                     sample = await self.llm.generate(
                         GenerationRequest(
                             question=question,
@@ -472,6 +538,7 @@ class Pipeline:
                     )
                     budget.llm_calls += 1
                     budget.tokens += sample.tokens
+                    _log_llm_call(f"variant {variant}", sample.tokens, llm_started)
                     answers.append(sample.text)
 
             estimate = cce.estimate(
@@ -571,7 +638,7 @@ class Pipeline:
                 if budget.can_retrieve() and not budget.expired():
                     should_retrieve = True
                     continue
-                notes.append("re-retrieval requested but the budget is exhausted")
+                limit("re-retrieval requested but the budget is exhausted")
                 abstained = True
                 break
 
@@ -619,6 +686,7 @@ class Pipeline:
                 if budget.can_regenerate() and not budget.expired():
                     budget.regenerations += 1
                     await emit("regenerate", {"round": budget.regenerations})
+                    llm_started = time.perf_counter()
                     rewritten = await self.llm.generate(
                         GenerationRequest(
                             question=question,
@@ -629,6 +697,7 @@ class Pipeline:
                     )
                     budget.llm_calls += 1
                     budget.tokens += rewritten.tokens
+                    _log_llm_call("rewrite", rewritten.tokens, llm_started)
                     search_query = rewritten.text.strip() or f"{question} detailed evidence"
                     should_retrieve = True
                     step(
@@ -637,7 +706,7 @@ class Pipeline:
                         f'round {budget.regenerations}: "{search_query[:90]}"',
                     )
                     continue
-                notes.append("regeneration requested but the budget is exhausted")
+                limit("regeneration requested but the budget is exhausted")
                 abstained = True
                 break
 
@@ -687,6 +756,28 @@ class Pipeline:
             gate_source=proposal.source if proposal else "rules",
         )
 
+        logger.info(
+            "query done: %s · %s · C %.2f · %d ms · %d LLM calls",
+            final_action.upper() + (" (abstained)" if abstained else ""),
+            query_class,
+            confidence_value,
+            result.cost.latency_ms,
+            budget.llm_calls,
+            extra={
+                "question": redact(question),
+                "query_class": query_class,
+                "action": final_action,
+                "confidence": confidence_value,
+                "abstained": abstained,
+                "truncated": truncated,
+                "unverified": unverified,
+                "model": answered_by,
+                "gate_source": result.gate_source,
+                "sources": len(sources_final),
+                "scope": len(scope) if scope else 0,
+                "cost": result.cost.model_dump(),
+            },
+        )
         await emit("done", {"result": result.model_dump()})
         return result
 

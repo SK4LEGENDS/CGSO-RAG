@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import math
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
@@ -33,6 +35,8 @@ from cgso_rag.core.local_server import LocalServer
 from cgso_rag.core.types import Generation, Source
 
 Mode = Literal["draft", "variant", "rewrite", "repair"]
+
+logger = logging.getLogger(__name__)
 
 
 # What Pluto V1.0 says when the passages do not hold the answer (training/README.md).
@@ -47,6 +51,24 @@ def is_refusal(text: str) -> bool:
 
 class GenerationError(RuntimeError):
     """Provider failure. The pipeline degrades instead of crashing the request."""
+
+
+def _provider_failure(provider: str, what: str, started: float, error: Exception) -> GenerationError:
+    """Log one provider failure (with latency and HTTP status) and return the error to raise.
+
+    The traceback is logged once, where the request fails; this line adds what only the
+    provider knows: which backend, how long it took, and what it answered.
+    """
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+    logger.warning(
+        "%s failed after %.0f ms: %s",
+        provider,
+        elapsed_ms,
+        f"{type(error).__name__}: {error}".strip(": "),
+        extra={"provider": provider, "http_status": status, "duration_ms": round(elapsed_ms, 1)},
+    )
+    return GenerationError(f"{what}: {error}")
 
 
 @dataclass(slots=True)
@@ -206,6 +228,7 @@ class OpenAILLM:
         }
         headers = {"Authorization": f"Bearer {self.api_key}"}
 
+        started = time.perf_counter()
         try:
             async with httpx.AsyncClient(timeout=self.timeout_s) as client:
                 response = await client.post(
@@ -214,7 +237,7 @@ class OpenAILLM:
                 response.raise_for_status()
                 body = response.json()
         except Exception as error:  # noqa: BLE001 - provider errors are opaque
-            raise GenerationError(f"generation request failed: {error}") from error
+            raise _provider_failure("openai-compatible", "generation request failed", started, error) from error
 
         choice = body["choices"][0]
         text = choice["message"]["content"]
@@ -269,16 +292,18 @@ class OllamaLLM:
             "options": {"temperature": request.temperature, "num_predict": request.max_tokens},
         }
 
+        started = time.perf_counter()
         try:
             async with httpx.AsyncClient(timeout=self.timeout_s) as client:
                 response = await client.post(f"{self.base_url}/api/chat", json=payload)
                 response.raise_for_status()
                 body = response.json()
         except Exception as error:  # noqa: BLE001
-            raise GenerationError(f"ollama request failed: {error}") from error
+            raise _provider_failure("ollama", "ollama request failed", started, error) from error
 
         text = (body.get("message") or {}).get("content", "")
         if not text:
+            logger.warning("ollama returned an empty completion", extra={"provider": "ollama"})
             raise GenerationError("ollama returned an empty completion")
 
         tokens = _tokens(text)
@@ -360,11 +385,13 @@ class LocalChatLLM:
             from transformers import AutoModelForCausalLM, AutoTokenizer
 
         torch_dtype = torch.bfloat16 if self.dtype == "bfloat16" else torch.float32
+        started = time.perf_counter()
         self._tokenizer = AutoTokenizer.from_pretrained(str(self.path))
         self._model = AutoModelForCausalLM.from_pretrained(
             str(self.path), dtype=torch_dtype, low_cpu_mem_usage=True
         )
         self._model.eval()
+        logger.info("loaded %s (%s) in %.1f s", self.name, self.dtype, time.perf_counter() - started)
 
     # --------------------------------------------------------------- generate
 
@@ -375,6 +402,7 @@ class LocalChatLLM:
             except GenerationError:
                 raise
             except Exception as error:  # noqa: BLE001 - surface as a provider error
+                logger.warning("%s generation failed: %s", self.name, error, extra={"provider": "local"})
                 raise GenerationError(f"mistral generation failed: {error}") from error
 
     async def classify(self, question: str) -> str | None:
@@ -383,6 +411,7 @@ class LocalChatLLM:
             try:
                 return await asyncio.to_thread(self._classify_sync, question)
             except Exception:  # noqa: BLE001 - the classifier must never fail a request
+                logger.warning("zero-shot classifier failed; the rule label is used", exc_info=True)
                 return None
 
     def _classify_sync(self, question: str) -> str | None:
@@ -644,6 +673,7 @@ class LlamaCppLLM:
     def _generation(self, text: str, logprobs: list[float], request: GenerationRequest) -> Generation:
         text = drop_repeated_sentences(text.strip())
         if not text:
+            logger.warning("llama-server returned an empty completion", extra={"provider": "llama-server"})
             raise GenerationError("llama-server returned an empty completion")
         return Generation(
             text=text,
@@ -654,13 +684,14 @@ class LlamaCppLLM:
         )
 
     async def generate(self, request: GenerationRequest) -> Generation:
+        started = time.perf_counter()
         try:
             async with httpx.AsyncClient(timeout=self.timeout_s, transport=self.transport) as client:
                 response = await client.post(f"{self.base_url}/v1/chat/completions", json=self.payload(request))
                 response.raise_for_status()
                 choice = response.json()["choices"][0]
         except Exception as error:  # noqa: BLE001 - provider errors are opaque
-            raise GenerationError(f"llama.cpp request failed: {error}") from error
+            raise _provider_failure("llama-server", "llama.cpp request failed", started, error) from error
         return self._generation(choice["message"].get("content") or "", _logprobs_of(choice), request)
 
     async def generate_stream(self, request: GenerationRequest):  # noqa: ANN201
@@ -669,6 +700,7 @@ class LlamaCppLLM:
 
         parts: list[str] = []
         logprobs: list[float] = []
+        started = time.perf_counter()
         try:
             async with httpx.AsyncClient(timeout=self.timeout_s, transport=self.transport) as client:
                 async with client.stream(
@@ -687,7 +719,7 @@ class LlamaCppLLM:
                             parts.append(chunk)
                             yield chunk
         except Exception as error:  # noqa: BLE001
-            raise GenerationError(f"llama.cpp stream failed: {error}") from error
+            raise _provider_failure("llama-server", "llama.cpp stream failed", started, error) from error
         yield self._generation("".join(parts), logprobs, request)
 
 

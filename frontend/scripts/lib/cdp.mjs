@@ -118,6 +118,15 @@ export async function launch({ port, width = 1280, height = 900, baseUrl }) {
       }
       return false;
     },
+    /** Type a question into the message box and press Enter. */
+    async ask(question) {
+      await evaluate('document.querySelector("#composer")?.focus()');
+      await send("Input.insertText", { text: question });
+      await sleep(150);
+      for (const type of ["keyDown", "keyUp"]) {
+        await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      }
+    },
     async screenshot(path) {
       const { data } = await send("Page.captureScreenshot", { format: "png" });
       writeFileSync(path, Buffer.from(data, "base64"));

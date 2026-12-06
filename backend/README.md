@@ -38,14 +38,45 @@ curl http://127.0.0.1:8000/security/log     # what was quarantined and why
 ```
 
 Supported: PDF, DOCX, PPTX, HTML, TXT, MD, CSV, XLSX, PNG, JPG. Re-uploading the same file name
-replaces its chunks. PDFs keep font size and colour, which the sanitizer uses to catch hidden
-text. Figures are extracted as images; they are not captioned yet (Moondream2 is not installed).
+replaces its chunks. `POST /ingest` answers when the document is indexed; `POST /ingest/jobs`
+returns a job id at once, and `GET /ingest/jobs/{id}` (or `/events`, server-sent) reports the stage
+and page progress. The web app uses the job routes, because a scan takes seconds per page.
+
+### How documents are read
+
+Binary formats go through the document engine (`cgso_rag/ingest/engine.py`); text formats (MD,
+TXT, HTML, CSV) are parsed directly.
+
+- **Docling** reads PDF, DOCX, PPTX, XLSX and images: a layout model (reading order across
+  columns, headings, captions, formulas, code), TableFormer for table cells, and a bounding box
+  and page on every block.
+- **RapidOCR (PP-OCRv6 medium)** reads every bitmap region: scanned pages, phone photos, and the
+  text inside figures. Pictures embedded in Word and PowerPoint files go through the same image
+  pipeline, so a pasted screenshot of a table is searchable. Each block records whether its text
+  came from the text layer or from OCR, with the OCR confidence.
+- **Visibility check** (`cgso_rag/ingest/visibility.py`): each PDF page is rendered with and
+  without its text layer. Words that change no pixels (white text, text under an image or a
+  filled shape, clipped or transparent text) and text under `sanitize.tiny_font_pt` are removed
+  from the PDF before conversion and quarantined with the reason. White text on a dark banner
+  changes pixels and is kept. A scanner's invisible OCR layer is replaced by our own OCR of the
+  page and logged once as `replaced_by_ocr`. Word files get the same treatment for hidden,
+  tiny and white runs.
+- **Quality gate**: a document with no readable text is refused with the reason (for example
+  "OCR found no text on any of its 3 pages") instead of being indexed as empty placeholders. The
+  report lists how each page was read, and warns about pages whose OCR confidence is below
+  `ingest.ocr_min_confidence`.
+
+Weights (~0.9 GB) go to `models/docling`: `python -m scripts.download_model --only docling`.
+Without that folder Docling downloads them to its own cache on first use. Measured on this
+laptop (CPU): about 1.3 s per digital page and 9 to 15 s per scanned page. Figures are not
+captioned yet; their caption and the text printed inside them are indexed.
 
 The seed corpus in `data/corpus/corpus.jsonl` is loaded by `python -m scripts.build_index`. It is
 replaced by that script only. Uploads are never touched by it.
 
-Layer 1 (ingest) in order: file router -> parser (typed blocks) -> sanitizer (tiny font, near-white
-text, injection phrasings, metadata stripped, semantic outliers quarantined to `security_log`) ->
+Layer 1 (ingest) in order: file router -> visibility check (PDF, DOCX) -> document engine or text
+parser (typed blocks) -> sanitizer (hidden text, injection phrasings, metadata stripped, semantic
+outliers quarantined to `security_log`) ->
 contextual proposition chunking (headings are context, paragraphs split into sentences wrapped with
 heading and neighbours, tables/code/figures atomic) -> embedding -> LanceDB `chunks`.
 

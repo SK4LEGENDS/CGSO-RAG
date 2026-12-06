@@ -16,6 +16,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from cgso_rag.api.routes import router
 from cgso_rag.bootstrap import build_components
 from cgso_rag.config import AppConfig, load_config
+from cgso_rag.ingest.jobs import IngestJobs
+from cgso_rag.observability import configure_logging
+from cgso_rag.observability.middleware import (
+    REQUEST_ID_HEADER,
+    TRACE_ID_HEADER,
+    RequestContextMiddleware,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,14 +52,11 @@ def _warm_up(app: FastAPI) -> None:
 
 def create_app(config: AppConfig | None = None) -> FastAPI:
     resolved = config or load_config()
+    # Before anything logs: the lifespan, uvicorn's startup lines and import-time warnings.
+    configure_logging(resolved.observability)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        logging.basicConfig(
-            level=logging.INFO,
-            format="%(asctime)s %(levelname)-7s %(name)s — %(message)s",
-        )
-
         components = build_components(resolved)
 
         app.state.config = components.config
@@ -64,6 +68,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         app.state.pipeline = components.pipeline
         app.state.ncm = components.ncm
         app.state.embedder = components.retriever.embedder
+        app.state.ingest_jobs = IngestJobs()
         app.state.warm_status = "idle"
         if hasattr(components.llm, "warm_up") or hasattr(components.router, "warm_up") or components.ncm:
             app.state.warm_status = "loading"
@@ -77,6 +82,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             components.router.name,
         )
         yield
+        app.state.ingest_jobs.shutdown()
 
     app = FastAPI(
         title="CGSO-RAG API",
@@ -88,9 +94,14 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    # Added first so it sits inside CORS: its JSON 500s still get CORS headers.
+    app.add_middleware(RequestContextMiddleware)
+    # Our access line replaces uvicorn's (it has the route template, duration and request ID).
+    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved.server.cors_origins,
+        expose_headers=[REQUEST_ID_HEADER, TRACE_ID_HEADER],
         # Local web apps on any port (3000 for `start.bat`, others for previews and builds).
         allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
         allow_credentials=True,
@@ -107,6 +118,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             "docs": "/docs",
             "endpoints": [
                 "/ingest",
+                "/ingest/jobs",
                 "/sources",
                 "/query",
                 "/query/stream",

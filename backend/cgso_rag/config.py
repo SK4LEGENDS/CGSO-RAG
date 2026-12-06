@@ -69,9 +69,24 @@ class SanitizeConfig(BaseModel):
 
 
 class IngestConfig(BaseModel):
+    """Layer 1 ingest: where uploads go, and how documents are read (cgso_rag/ingest/engine.py)."""
+
     upload_dir: str = "data/uploads"
     image_dir: str = "data/images"
     max_upload_mb: int = Field(default=50, ge=1, le=500)
+    max_pages: int = Field(default=500, ge=1)
+    # Docling layout, table-structure and RapidOCR weights (scripts/download_model.py --only docling).
+    # When the folder is missing, Docling downloads the weights to its own cache on first use.
+    models_dir: str = "models/docling"
+    ocr_model_size: Literal["small", "medium"] = "medium"  # medium: ~91% word recall on scans, ~15 s/page
+    ocr_lang: list[str] = ["en"]
+    # Pages whose OCR text averages below this confidence are reported as low quality.
+    ocr_min_confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+    pages_per_batch: int = Field(default=4, ge=1)  # pages converted per Docling call (progress granularity)
+    # Visibility check (cgso_rag/ingest/visibility.py): render each PDF page with and without its
+    # text layer and quarantine words that change no pixels, i.e. text a reader cannot see.
+    visibility_check: bool = True
+    visibility_dpi: int = Field(default=144, ge=72, le=400)
 
 
 class ConfidenceConfig(BaseModel):
@@ -181,6 +196,15 @@ class ServerConfig(BaseModel):
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
 
+class ObservabilityConfig(BaseModel):
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_format: Literal["text", "json"] = "text"
+    # JSON lines, rotated at 10 MB x 5. None: stdout only.
+    log_file: str | None = "data/logs/api.jsonl"
+    # False: questions, answers and passages appear in logs only as length + hash.
+    log_content: bool = False
+
+
 class AppConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -201,6 +225,7 @@ class AppConfig(BaseModel):
     ingest: IngestConfig = IngestConfig()
     storage: StorageConfig = StorageConfig()
     server: ServerConfig = ServerConfig()
+    observability: ObservabilityConfig = ObservabilityConfig()
 
     def resolve(self, raw: str) -> Path:
         path = Path(raw)
@@ -220,6 +245,15 @@ def _apply_env(config: AppConfig) -> AppConfig:
         config.router.checkpoint = checkpoint
     if lancedb_path := os.getenv("CGSO_LANCEDB_PATH"):
         config.storage.lancedb_path = lancedb_path
+    observability = config.observability
+    if level := os.getenv("CGSO_LOG_LEVEL"):
+        observability.log_level = level.upper()  # type: ignore[assignment]
+    if log_format := os.getenv("CGSO_LOG_FORMAT"):
+        observability.log_format = log_format.lower()  # type: ignore[assignment]
+    if (log_file := os.getenv("CGSO_LOG_FILE")) is not None:
+        observability.log_file = None if log_file.strip().lower() in ("", "none", "off") else log_file
+    if (log_content := os.getenv("CGSO_LOG_CONTENT")) is not None:
+        observability.log_content = log_content.strip().lower() in ("1", "true", "yes", "on")
     return config
 
 

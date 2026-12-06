@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { apiBaseUrl, isRemoteEnabled } from "@/lib/chat/remote-engine";
-import { ACCEPTED_TYPES, MAX_UPLOAD_MB, readJson, uploadWithProgress } from "@/lib/api";
+import { ACCEPTED_TYPES, MAX_UPLOAD_MB, ingestWithProgress, readJson, type IngestProgress } from "@/lib/api";
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
@@ -44,7 +44,26 @@ interface UploadJob {
   size: number;
   progress: number;
   state: "uploading" | "indexing" | "done" | "failed";
+  /** While indexing: what the backend is doing, e.g. "Reading pages · 3 of 12". */
+  stage?: string;
   detail?: string;
+  /** Pages the backend says to check (low OCR confidence, nothing found). */
+  warnings?: string[];
+}
+
+const STAGE_LABELS: Record<string, string> = {
+  queued: "Waiting for the reader",
+  starting: "Starting",
+  "checking for hidden text": "Checking for hidden text",
+  "reading pages": "Reading pages",
+  "reading document": "Reading the document",
+  "reading image": "Reading the image",
+  indexing: "Indexing",
+};
+
+function stageLabel(progress: IngestProgress): string {
+  const label = STAGE_LABELS[progress.stage ?? ""] ?? "Checking and indexing";
+  return progress.total && progress.total > 1 ? `${label} · ${progress.done ?? 0} of ${progress.total}` : label;
 }
 
 type OriginFilter = "all" | "upload" | "corpus";
@@ -117,7 +136,8 @@ export default function DocumentsPage() {
     }));
     setJobs((current) => [...queued.map((item) => item.job), ...current].slice(0, 8));
 
-    // One at a time: the backend indexes synchronously and reloads its retriever after each file.
+    // One at a time: the backend reads one document at a time (layout and OCR models) and
+    // reloads its retriever after each file.
     let indexed = 0;
     for (const { file, job } of queued) {
       if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
@@ -125,17 +145,30 @@ export default function DocumentsPage() {
         continue;
       }
       try {
-        const report = await uploadWithProgress(`${apiBaseUrl()}/ingest`, file, (fraction) =>
-          updateJob(job.id, { progress: fraction, state: fraction >= 1 ? "indexing" : "uploading" }),
+        const report = await ingestWithProgress(apiBaseUrl(), file, (progress) =>
+          updateJob(
+            job.id,
+            progress.phase === "uploading"
+              ? { progress: progress.fraction, state: "uploading" }
+              : { progress: progress.fraction, state: "indexing", stage: stageLabel(progress) },
+          ),
         );
         const quarantined = Object.values(report.quarantined).reduce((sum, count) => sum + count, 0);
+        const pages = report.pages.length;
         indexed += 1;
         updateJob(job.id, {
           state: "done",
           progress: 1,
-          detail: `${report.chunks} chunks${quarantined ? ` · ${quarantined} blocks quarantined` : ""}${
-            report.metadataStripped ? " · metadata removed" : ""
-          }`,
+          detail: [
+            `${report.chunks} chunks`,
+            pages > 1 ? `${pages} pages` : null,
+            report.ocrPages ? `${report.ocrPages === pages && pages ? "read by OCR" : `${report.ocrPages} read by OCR`}` : null,
+            quarantined ? `${quarantined} hidden or unsafe passages quarantined` : null,
+            report.metadataStripped ? "metadata removed" : null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          warnings: report.warnings,
         });
       } catch (error) {
         updateJob(job.id, { state: "failed", detail: error instanceof Error ? error.message : "Upload failed" });
@@ -273,7 +306,7 @@ export default function DocumentsPage() {
                     {job.state === "uploading" || job.state === "indexing" ? (
                       <div
                         role="progressbar"
-                        aria-label={`Uploading ${job.name}`}
+                        aria-label={job.state === "uploading" ? `Uploading ${job.name}` : `Reading ${job.name}`}
                         aria-valuemin={0}
                         aria-valuemax={100}
                         aria-valuenow={Math.round(job.progress * 100)}
@@ -289,9 +322,19 @@ export default function DocumentsPage() {
                       {job.state === "uploading"
                         ? `Uploading · ${Math.round(job.progress * 100)}%`
                         : job.state === "indexing"
-                          ? "Checking and indexing…"
+                          ? `${job.stage ?? "Checking and indexing"}…`
                           : job.detail}
                     </p>
+                    {job.state === "done" && job.warnings?.length ? (
+                      <ul className="mt-1 space-y-0.5 text-xs text-verify">
+                        {job.warnings.map((warning) => (
+                          <li key={warning} className="flex gap-1.5">
+                            <ShieldAlert aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+                            <span>{warning}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
                   </div>
                 </li>
               ))}

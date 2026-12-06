@@ -15,7 +15,6 @@ import {
   type TraceStep,
 } from "@/lib/chat/types";
 import {
-  SUGGESTED_PROMPTS,
   lastAssistantMeta,
   titleFromQuery,
 } from "@/lib/chat/mock-engine";
@@ -34,7 +33,7 @@ import {
 import { SessionSidebar } from "@/components/chat/session-sidebar";
 import { MessageBubble } from "@/components/chat/message-bubble";
 import { Composer } from "@/components/chat/composer";
-import { DocumentScope } from "@/components/chat/document-scope";
+import { AttachedFiles, UploadDropzone } from "@/components/chat/document-scope";
 import { ConfidencePanel } from "@/components/confidence/confidence-panel";
 import { SourceDrawer } from "@/components/confidence/sources";
 import { StatusBanner } from "@/components/chat/status-banner";
@@ -673,33 +672,26 @@ export function ChatWorkspace({ initialId }: { initialId?: string } = {}) {
               {!hydrated ? (
                 <ThreadSkeleton />
               ) : messages.length === 0 ? (
-                <div className="mx-auto flex min-h-[100cqh] max-w-2xl flex-col items-center justify-center px-5 py-10 text-center">
-                  <span className="animate-pop-in flex size-12 items-center justify-center rounded-2xl bg-navy text-cream shadow-[var(--shadow-lift)]">
-                    <Sparkles aria-hidden="true" className="size-5 text-coral" />
+                <div className="mx-auto flex min-h-[100cqh] max-w-3xl flex-col items-center justify-center px-5 py-4 text-center">
+                  <span className="animate-pop-in flex size-10 items-center [@media(max-height:820px)]:hidden justify-center rounded-xl bg-navy text-cream shadow-[var(--shadow-lift)]">
+                    <Sparkles aria-hidden="true" className="size-4 text-coral" />
                   </span>
-                  <h1 className="animate-fade-up mt-6 font-display text-4xl font-semibold tracking-tight text-navy sm:text-[2.6rem]">
+                  <h1 className="animate-fade-up mt-4 font-display text-3xl font-semibold tracking-tight text-navy sm:text-[2.2rem] [@media(max-height:820px)]:mt-0 [@media(max-height:760px)]:text-2xl [@media(max-height:620px)]:hidden">
                     {greeting}
                   </h1>
-                  <p className="animate-fade-up mt-3 max-w-md text-[15px] leading-relaxed text-navy/70" style={{ animationDelay: "80ms" }}>
+                  <p className="animate-fade-up mt-2 max-w-md text-sm leading-relaxed [@media(max-height:760px)]:hidden text-navy/70" style={{ animationDelay: "80ms" }}>
                     Ask anything, or add a document and ask about it. Every answer shows how confident the
                     pipeline is and which passages it used.
                   </p>
 
-                  <div className="mt-9 grid w-full gap-2.5 sm:grid-cols-2">
-                    {SUGGESTED_PROMPTS.map((prompt, index) => (
-                      <button
-                        key={prompt}
-                        type="button"
-                        onClick={() => void send(prompt)}
-                        className="animate-fade-up group rounded-2xl border border-bone/80 bg-surface px-4 py-3.5 text-left text-sm leading-snug text-navy/80 shadow-[0_1px_0_rgba(20,33,61,0.03)] transition-all duration-200 hover:-translate-y-0.5 hover:border-coral/50 hover:text-navy hover:shadow-[var(--shadow-lift)]"
-                        style={{ animationDelay: `${160 + index * 70}ms` }}
-                      >
-                        <span className="flex items-center justify-between gap-3">
-                          {prompt}
-                          <span aria-hidden="true" className="text-coral opacity-0 transition-opacity group-hover:opacity-100">→</span>
-                        </span>
-                      </button>
-                    ))}
+                  <div className="animate-fade-up mt-5 w-full [@media(max-height:760px)]:mt-3 [@media(max-height:620px)]:mt-0" style={{ animationDelay: "160ms" }}>
+                    {engine.id === "remote" ? (
+                      <UploadDropzone selected={scopeOf(activeId, sessions, draftScope)} disabled={streaming} onChange={setScope} />
+                    ) : (
+                      <p className="rounded-2xl border border-dashed border-bone px-6 py-6 text-sm text-ink-muted">
+                        Uploading documents needs the FastAPI backend. The in-browser demo answers from its built-in corpus.
+                      </p>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -742,20 +734,9 @@ export function ChatWorkspace({ initialId }: { initialId?: string } = {}) {
                 ? "The model failed to load, so questions cannot be answered."
                 : undefined
           }
-          thresholds={thresholds}
-          onThresholdsChange={setThresholds}
-          scope={scopeOf(activeId, sessions, draftScope)}
-          onMention={
-            engine.id === "remote" && !streaming
-              ? (source) => {
-                  const current = scopeOf(activeId, sessions, draftScope);
-                  if (!current.includes(source)) setScope([...current, source]);
-                }
-              : undefined
-          }
           toolbar={
             engine.id === "remote" ? (
-              <DocumentScope selected={scopeOf(activeId, sessions, draftScope)} disabled={streaming} onChange={setScope} />
+              <AttachedFiles selected={scopeOf(activeId, sessions, draftScope)} disabled={streaming} onChange={setScope} />
             ) : null
           }
         />

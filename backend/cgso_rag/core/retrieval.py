@@ -8,6 +8,7 @@ in-memory matrix for unit tests and small experiments.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections import Counter
 from dataclasses import dataclass
@@ -16,6 +17,8 @@ import numpy as np
 
 from cgso_rag.core.embeddings import HashingEmbedder, tokenize
 from cgso_rag.core.types import Document, Source
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -218,12 +221,16 @@ class HybridRetriever:
     ) -> RetrievalResult:
         """Hybrid search. `sources` limits it to chunks of those documents (None = all)."""
         if not self.documents:
+            logger.warning("retrieval skipped: the index is empty")
             return RetrievalResult([], [], [], [], 0.0, forced)
         allowed: set[str] | None = None
         if sources is not None:
             names = set(sources)
             allowed = {document.id for document in self.documents if document.doc in names}
             if not allowed:
+                logger.warning(
+                    "retrieval found nothing: none of the %d selected documents is indexed", len(names)
+                )
                 return RetrievalResult([], [], [], [], 0.0, forced)
 
         depth = max(top_k * 3, 20)
@@ -283,12 +290,22 @@ class HybridRetriever:
                 top_dense.append(hit.score)
                 break
 
+        rsg = self.retrieval_gap(top_dense)
+        logger.debug(
+            "retrieved %d passages (dense %d, BM25 %d hits, top_k %d) · RSG %.2f",
+            len(sources),
+            len(dense_hits),
+            len(bm25_hits),
+            top_k,
+            rsg,
+            extra={"scoped": allowed is not None},
+        )
         return RetrievalResult(
             documents=documents,
             sources=sources,
             dense_scores=top_dense,
             bm25_scores=[float(bm25_lookup.get(document.id, 0.0)) for document in documents],
-            rsg=self.retrieval_gap(top_dense),
+            rsg=rsg,
             forced=forced,
         )
 

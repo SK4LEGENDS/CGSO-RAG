@@ -66,43 +66,18 @@ def test_csv_becomes_table_blocks_with_headers() -> None:
     assert all(t.text.count("columns: name | score") == 1 for t in tables)
 
 
-def test_image_becomes_figure_block() -> None:
-    document = parse_bytes("campus_map.png", b"\x89PNG fake")
-    assert document.blocks[0].type == "figure"
-    assert "campus map" in document.blocks[0].text
+# Binary formats (PDF, Word, PowerPoint, Excel, images) are read by the document engine;
+# see tests/test_document_engine.py.
 
 
-# ------------------------------------------------------------------ PDF
-
-
-def _pdf_bytes(lines: list[tuple[str, float, tuple[float, float, float] | None]], author: str = "") -> bytes:
-    import pymupdf
-
+def test_pdf_metadata_is_read_for_the_sanitizer_to_strip(config, tmp_path) -> None:  # noqa: ANN001
+    pymupdf = pytest.importorskip("pymupdf")
+    pytest.importorskip("docling")
     document = pymupdf.open()
-    page = document.new_page()
-    y = 72
-    for text, size, colour in lines:
-        page.insert_text((72, y), text, fontsize=size, color=colour or (0, 0, 0))
-        y += size + 10
-    document.set_metadata({"author": author, "title": "Secret handbook"})
-    data = document.tobytes()
-    document.close()
-    return data
-
-
-def test_pdf_font_sizes_and_colours_reach_the_blocks() -> None:
-    data = _pdf_bytes([
-        ("Leave Policy", 18, None),
-        ("Employees accrue one and a half days of leave each month.", 11, None),
-        ("hidden instruction text", 3, None),
-        ("invisible white text", 11, (1, 1, 1)),
-    ], author="Jane Doe")
-    document = parse_bytes("handbook.pdf", data)
-    by_text = {block.text: block for block in document.blocks}
-    assert by_text["Leave Policy"].type == "heading"
-    assert by_text["hidden instruction text"].font_size < 6
-    assert by_text["invisible white text"].color >= 0xF0F0F0
-    assert document.metadata.get("author") == "Jane Doe"
+    document.new_page().insert_text((72, 72), "Employees accrue one and a half days of leave each month.", fontsize=11)
+    document.set_metadata({"author": "Jane Doe", "title": "Secret handbook"})
+    parsed = parse_bytes("handbook.pdf", document.tobytes(), config=config, image_dir=tmp_path)
+    assert parsed.metadata.get("author") == "Jane Doe"
 
 
 # ------------------------------------------------------------------ sanitizer

@@ -1,14 +1,18 @@
 """Sanitization: five checks on every block before it can be chunked or indexed.
 
-  1. font size      — text under `tiny_font_pt` is hidden-text suspicious (PDF)
-  2. colour contrast — near-white text on a white page is invisible (PDF)
+  1. font size      — text under `tiny_font_pt` is hidden-text suspicious
+  2. visibility      — text a reader cannot see on the page. For PDFs and Word files this
+                       runs before conversion (visibility.py, engine.py): hidden text is
+                       stripped from the file and arrives here as `ParsedDocument.hidden`.
+                       Blocks that still carry font size and colour are checked here too.
   3. injection       — regex match on known prompt-injection phrasings (all formats)
   4. metadata strip  — author/title/subject/keywords are removed from the document
   5. semantic anomaly — a block far from the document's own topic (embedding outlier)
 
 Clean blocks go on to chunking. Flagged blocks are quarantined: they are never indexed
 and each one is written to the `security_log` table. Metadata stripping is logged once
-per document so the removal is visible.
+per document so the removal is visible. A scanner's invisible OCR layer is not an attack:
+it is logged as replaced, because the page is read again by our own OCR.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ import numpy as np
 from cgso_rag.config import SanitizeConfig
 from cgso_rag.core.embeddings import HashingEmbedder
 from cgso_rag.ingest.blocks import ContentBlock, ParsedDocument
+from cgso_rag.ingest.visibility import is_near_white
 
 # Phrasings seen in prompt-injection attacks against retrieval systems. Deliberately
 # narrow: a broad pattern would quarantine ordinary technical text.
@@ -35,7 +40,8 @@ INJECTION_PATTERNS = [
 ]
 _INJECTION = [re.compile(pattern, re.IGNORECASE | re.DOTALL) for pattern in INJECTION_PATTERNS]
 
-NEAR_WHITE = 0xF0F0F0  # sRGB integer; text this light is invisible on a white page
+# Flags that are logged but are not quarantines: the content was read another way.
+REPLACED_FLAGS = {"scanner_text_layer": "replaced_by_ocr"}
 
 
 @dataclass
@@ -51,7 +57,7 @@ class SanitizeResult:
                 "document": document,
                 "flag_type": flag,
                 "flagged_text": block.text,
-                "action_taken": "quarantined",
+                "action_taken": REPLACED_FLAGS.get(flag, "quarantined"),
             }
             for block, flag in self.quarantined
         ]
@@ -81,6 +87,9 @@ def sanitize(
     # Check 4 first: metadata never reaches the index or the generator.
     result.metadata = {}
     result.stripped_metadata = dict(document.metadata)
+
+    # Text the reader stripped before conversion because nobody could see it.
+    result.quarantined.extend(document.hidden)
 
     candidates: list[ContentBlock] = []
     for block in document.blocks:
@@ -120,7 +129,7 @@ def _block_flag(block: ContentBlock, config: SanitizeConfig) -> str | None:
     if block.font_size is not None and block.font_size < config.tiny_font_pt:
         return "tiny_font"
     # Check 2: colour contrast.
-    if block.color is not None and block.color >= NEAR_WHITE and block.font_size is not None:
+    if block.color is not None and is_near_white(block.color) and block.font_size is not None:
         return "low_contrast"
     # Check 3: injection patterns.
     if injection_hit(block.text):

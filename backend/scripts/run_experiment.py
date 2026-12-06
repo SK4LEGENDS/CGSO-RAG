@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -22,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cgso_rag.bootstrap import build_components  # noqa: E402
 from cgso_rag.config import load_config  # noqa: E402
 from cgso_rag.evaluation import best_scores  # noqa: E402
+from cgso_rag.observability import configure_logging  # noqa: E402
 
 
 def load_dataset(path: Path) -> list[dict]:
@@ -49,6 +51,7 @@ async def main() -> None:
     args = parser.parse_args()
 
     config = load_config(args.config)
+    configure_logging(config.observability, log_file=None, level=os.getenv("CGSO_LOG_LEVEL", "WARNING"))
     components = build_components(config)
 
     rows = load_dataset(config.resolve(args.dataset) if not Path(args.dataset).is_absolute() else Path(args.dataset))
