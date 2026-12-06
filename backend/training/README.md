@@ -165,10 +165,13 @@ import os; os.environ["CUDA_VISIBLE_DEVICES"] = "0"   # training uses GPU 0; the
 ```python
 # Cell 2: project files
 import glob, os, shutil
-hits = glob.glob("/kaggle/input/**/build_sft_data.py", recursive=True)
-src = os.path.dirname(os.path.dirname(hits[0]))
-shutil.copytree(src, "/kaggle/working", dirs_exist_ok=True)
+hits = sorted(glob.glob("/kaggle/input/**/build_sft_data.py", recursive=True))
+print(hits)
+src = os.path.dirname(os.path.dirname(hits[-1]))
+if not os.path.exists("/kaggle/working/scripts/build_sft_data.py"):   # the copy takes a few minutes
+    shutil.copytree(src, "/kaggle/working", dirs_exist_ok=True)
 %cd /kaggle/working
+!du -sh /kaggle/working
 assert os.path.exists("scripts/teacher_answers.py"), "old cgso-code version: attach the new one"
 assert os.path.exists("models/pluto-v1.0/pluto-v1.0-lora/adapter_model.safetensors")
 print("code OK")
@@ -189,11 +192,29 @@ json.dump([{"_id": r["id"], "question": r["question"], "answer": r["answer"],
 ```
 
 ```python
-# Cell 4: llama.cpp server with CUDA for the T4 (about 15-25 min)
-!git clone -q --depth 1 https://github.com/ggml-org/llama.cpp /tmp/llama.cpp
-!cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release > /tmp/cmake.log 2>&1
-!cmake --build /tmp/llama.cpp/build --target llama-server -j 4 > /tmp/build.log 2>&1; tail -3 /tmp/build.log
-assert os.path.exists("/tmp/llama.cpp/build/bin/llama-server"), "llama-server build failed: see /tmp/build.log"
+# Cell 4: llama.cpp server with CUDA for the T4 (about 15-30 min)
+# Kaggle's CUDA 13 image has no libcuda.so where CMake looks (CUDA::cuda_driver not found),
+# so find the driver library and pass it in.
+import os, shutil, subprocess
+!nvidia-smi -L
+if not os.path.exists("/tmp/llama.cpp"):
+    !git clone -q --depth 1 https://github.com/ggml-org/llama.cpp /tmp/llama.cpp
+found = subprocess.run("find / -xdev \\( -path /proc -o -path /sys -o -path /kaggle/input \\) -prune -o "
+                       "-name 'libcuda.so*' -print 2>/dev/null; find /usr/local/nvidia /usr/lib64-nvidia "
+                       "-name 'libcuda.so*' 2>/dev/null", shell=True, capture_output=True, text=True).stdout.split()
+found = sorted(set(found), key=lambda p: ("stubs" in p, len(p)))
+print("libcuda candidates:", found)
+assert found, "no libcuda.so anywhere: is the accelerator set to GPU T4 x2?"
+libcuda = found[0]
+os.environ["LIBRARY_PATH"] = os.path.dirname(libcuda) + ":" + os.environ.get("LIBRARY_PATH", "")
+shutil.rmtree("/tmp/llama.cpp/build", ignore_errors=True)
+!cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DGGML_NATIVE=OFF -DCUDA_cuda_driver_LIBRARY={libcuda} -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release > /tmp/cmake.log 2>&1 || tail -30 /tmp/cmake.log
+!cmake --build /tmp/llama.cpp/build --target llama-server -j 2 > /tmp/build.log 2>&1
+if not os.path.exists("/tmp/llama.cpp/build/bin/llama-server"):
+    !grep -n -iE "error|undefined|cannot find" /tmp/build.log | head -30
+    raise SystemExit("llama-server build failed: send the lines above")
+!/tmp/llama.cpp/build/bin/llama-server --version
+print("llama-server OK")
 ```
 
 ```python
