@@ -20,6 +20,24 @@ from cgso_rag.core.types import Document, Source
 
 logger = logging.getLogger(__name__)
 
+# Words that frame a question but say nothing about its topic. Left in, "what is" matches every
+# chunk under a "What is X" heading, so one passage won for almost any question.
+QUESTION_WORDS = frozenset(
+    "a an the of to in on for and or by with as at from into about is are was were be been being "
+    "am do does did has have had can could would should will shall may might must "
+    "what which who whom whose when where why how "
+    "this that these those it its i me my we our you your "
+    "please tell explain describe define definition mean meaning give list show briefly "
+    "some any there here".split()
+)
+
+
+def search_terms(query: str) -> str:
+    """The query without question words; the full query when nothing else is left."""
+    tokens = tokenize(query)
+    kept = [token for token in tokens if token not in QUESTION_WORDS]
+    return " ".join(kept) if kept else " ".join(tokens)
+
 
 @dataclass(slots=True)
 class Hit:
@@ -234,13 +252,20 @@ class HybridRetriever:
                 return RetrievalResult([], [], [], [], 0.0, forced)
 
         depth = max(top_k * 3, 20)
+        query = search_terms(query)
         dense_hits = self.dense.search(self.embedder.embed(query), top_k=depth, allowed=allowed)
         bm25_hits = self.bm25.search(query, top_k=depth, allowed=allowed)
+
+        # A section whose heading is mostly the question's topic ("What is scala" for "what is
+        # scala?") ranks as a third list, so the definition beats passages that merely mention it.
+        heading_hits = self._heading_hits(query, bm25_hits)
 
         # alpha = 0.5 weighs the two rankings equally; 1.0 is dense only, 0.0 is BM25 only.
         # Look further than top_k so overlapping windows can be skipped without losing coverage.
         fused = reciprocal_rank_fusion(
-            [dense_hits, bm25_hits], k=self.rrf_k, weights=[2 * self.alpha, 2 * (1 - self.alpha)]
+            [dense_hits, bm25_hits, heading_hits],
+            k=self.rrf_k,
+            weights=[2 * self.alpha, 2 * (1 - self.alpha), 1.0],
         )[: top_k * 4]
 
         dense_lookup = {hit.doc_id: hit.score for hit in dense_hits}
@@ -308,6 +333,64 @@ class HybridRetriever:
             rsg=rsg,
             forced=forced,
         )
+
+    def _heading_hits(self, query: str, bm25_hits: list[Hit]) -> list[Hit]:
+        """BM25 hits whose heading is at least half query terms, best-covered headings first."""
+        terms = set(tokenize(query))
+        scored: list[tuple[float, int, Hit]] = []
+        for rank, hit in enumerate(bm25_hits):
+            document = self.by_id.get(hit.doc_id)
+            if document is None:
+                continue
+            heading = {token for token in tokenize(document.title) if token not in QUESTION_WORDS}
+            if not heading:
+                continue
+            coverage = len(heading & terms) / len(heading)
+            if coverage >= 0.5:
+                scored.append((coverage, rank, hit))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        return [Hit(hit.doc_id, coverage) for coverage, _, hit in scored]
+
+    def overview(self, sources: list[str], top_k: int = 5) -> RetrievalResult:
+        """Passages for "what is this document about?": the opening of each section, in order.
+
+        Similarity to an overview question picks arbitrary passages (the words "this document"
+        say nothing about the topic), so the first passage under each new heading is taken in
+        reading order, shared round-robin across the selected documents.
+        """
+        names = list(dict.fromkeys(sources))
+        per_doc: dict[str, list[Document]] = {name: [] for name in names}
+        seen: set[tuple[str, str]] = set()
+        for document in self.documents:  # index order is reading order within a document
+            if document.doc not in per_doc:
+                continue
+            key = (document.doc, document.title.strip().lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            per_doc[document.doc].append(document)
+
+        picked: list[Document] = []
+        for rank in range(max((len(found) for found in per_doc.values()), default=0)):
+            for name in names:
+                if rank < len(per_doc[name]) and len(picked) < top_k:
+                    picked.append(per_doc[name][rank])
+        if not picked:
+            logger.warning("overview found nothing: none of the %d selected documents is indexed", len(names))
+            return RetrievalResult([], [], [], [], 0.0)
+
+        result_sources = [
+            Source(
+                id=document.id,
+                title=document.title,
+                doc=document.doc,
+                snippet=_snippet(document.raw or document.text, document.title),
+                score=1.0,  # chosen by position in the named document, not by similarity
+            )
+            for document in picked
+        ]
+        # The user named the documents, so there is no ranking to be unsure about: RSG is 1.
+        return RetrievalResult(picked, result_sources, [1.0], [0.0] * len(picked), 1.0)
 
     @staticmethod
     def retrieval_gap(dense_scores: list[float]) -> float:

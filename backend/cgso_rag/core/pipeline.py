@@ -379,7 +379,11 @@ class Pipeline:
         )
 
         # ---------------------------------------------------------- 2. first pass
-        should_retrieve = force_retrieval or classification.force_retrieval or query_class != "simple"
+        # A chat scoped to documents always reads them: a "simple" question answered from the
+        # model's memory ignores the document the user picked.
+        should_retrieve = (
+            force_retrieval or classification.force_retrieval or query_class != "simple" or bool(scope)
+        )
         retrieval: RetrievalResult | None = None
         search_query = question
         answer = ""
@@ -399,6 +403,9 @@ class Pipeline:
         summary_request = wants_summary(question)
         if summary_request and self.ncm is not None:
             should_retrieve = True  # an overview needs the document's text
+        # "What is this document about?" in a scoped chat reads the document's section openings
+        # in order; ranking by similarity to the question would pick arbitrary passages.
+        overview = summary_request and bool(scope)
 
         while iteration < 6:
             iteration += 1
@@ -410,18 +417,24 @@ class Pipeline:
             # --------------------------------------------------------- retrieve
             if should_retrieve and budget.can_retrieve():
                 await emit("retrieve", {"query": search_query, "iteration": iteration})
-                retrieval = self.retriever.search(
-                    search_query,
-                    top_k=self.config.retrieval.top_k + (budget.retrievals * 2),
-                    forced=classification.force_retrieval,
-                    sources=scope,
-                )
+                top_k = self.config.retrieval.top_k + (budget.retrievals * 2)
+                if overview:
+                    retrieval = self.retriever.overview(scope or [], top_k=top_k)
+                    how = "opening of each section, in document order"
+                else:
+                    retrieval = self.retriever.search(
+                        search_query,
+                        top_k=top_k,
+                        forced=classification.force_retrieval,
+                        sources=scope,
+                    )
+                    how = "BM25 + dense fused with RRF"
                 budget.retrievals += 1
                 used_retrieval = True
                 step(
                     "retrieve",
                     "Passages retrieved",
-                    f"{len(retrieval.sources)} passages · BM25 + dense fused with RRF · RSG {retrieval.rsg:.2f}",
+                    f"{len(retrieval.sources)} passages · {how} · RSG {retrieval.rsg:.2f}",
                 )
                 await emit(
                     "retrieve_done",
