@@ -1,0 +1,133 @@
+﻿Using S2 API Key: None
+🚀 Starting Paper Generation (WITH PLOTTING) in D:\VIT\SET_Conference\2.0\Dev\docs\paper\orchestra\output-20261205-2137
+Using Gemini API Key configuration.
+Warning: Gemini API call failed on attempt 1 of 5. Error: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
+Retrying in 0 seconds...
+Warning: Gemini API call failed on attempt 2 of 5. Error: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
+Retrying in 5 seconds...
+Warning: Gemini API call failed on attempt 3 of 5. Error: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
+Retrying in 10 seconds...
+Warning: Gemini API call failed on attempt 4 of 5. Error: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
+Retrying in 20 seconds...
+Warning: Gemini API call failed on attempt 5 of 5. Error: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
+Error: All 5 retry attempts failed.
+[Try 1/3] EXCEPTION in perform_writeup:
+Traceback (most recent call last):
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\methods\paper_writer_with_plotting.py", line 104, in write_single_paper
+    outline_agent.run(
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\methods\agents\outline_agent.py", line 51, in run
+    response_dict = call_gemini_with_contents(
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\utils\gemini_utils.py", line 218, in call_gemini_with_contents
+    raise e
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\utils\gemini_utils.py", line 179, in call_gemini_with_contents
+    response = genai_client.models.generate_content(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\models.py", line 6183, in generate_content
+    response = self._generate_content_with_continuation(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\models.py", line 6024, in _generate_content_with_continuation
+    response = self._generate_content(
+               ^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\models.py", line 4552, in _generate_content
+    response = self._api_client.request(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\_api_client.py", line 2386, in request
+    response = self._request(http_request, http_options, stream=False)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\_api_client.py", line 2162, in _request
+    return self._retry(self._request_once, http_request, stream)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\tenacity\__init__.py", line 470, in __call__
+    do = self.iter(retry_state=retry_state)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\tenacity\__init__.py", line 371, in iter
+    result = action(retry_state)
+             ^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\tenacity\__init__.py", line 413, in exc_check
+    raise retry_exc.reraise()
+          ^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\tenacity\__init__.py", line 184, in reraise
+    raise self.last_attempt.result()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\KAILASH\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\_base.py", line 449, in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\KAILASH\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\_base.py", line 401, in __get_result
+    raise self._exception
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\tenacity\__init__.py", line 473, in __call__
+    result = fn(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\_api_client.py", line 2139, in _request_once
+    errors.APIError.raise_for_response(response)
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\errors.py", line 187, in raise_for_response
+    cls.raise_error(response.status_code, response_json, response)
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\errors.py", line 216, in raise_error
+    raise ClientError(status_code, response_json, response)
+google.genai.errors.ClientError: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
+
+Try again now...
+Warning: Gemini API call failed on attempt 1 of 5. Error: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
+Retrying in 0 seconds...
+Warning: Gemini API call failed on attempt 2 of 5. Error: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
+Retrying in 5 seconds...
+Warning: Gemini API call failed on attempt 3 of 5. Error: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
+Retrying in 10 seconds...
+Warning: Gemini API call failed on attempt 4 of 5. Error: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
+Retrying in 20 seconds...
+Warning: Gemini API call failed on attempt 5 of 5. Error: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
+Error: All 5 retry attempts failed.
+[Try 2/3] EXCEPTION in perform_writeup:
+Traceback (most recent call last):
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\methods\paper_writer_with_plotting.py", line 104, in write_single_paper
+    outline_agent.run(
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\methods\agents\outline_agent.py", line 51, in run
+    response_dict = call_gemini_with_contents(
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\utils\gemini_utils.py", line 218, in call_gemini_with_contents
+    raise e
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\utils\gemini_utils.py", line 179, in call_gemini_with_contents
+    response = genai_client.models.generate_content(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\models.py", line 6183, in generate_content
+    response = self._generate_content_with_continuation(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\models.py", line 6024, in _generate_content_with_continuation
+    response = self._generate_content(
+               ^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\models.py", line 4552, in _generate_content
+    response = self._api_client.request(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\_api_client.py", line 2386, in request
+    response = self._request(http_request, http_options, stream=False)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\_api_client.py", line 2162, in _request
+    return self._retry(self._request_once, http_request, stream)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\tenacity\__init__.py", line 470, in __call__
+    do = self.iter(retry_state=retry_state)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\tenacity\__init__.py", line 371, in iter
+    result = action(retry_state)
+             ^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\tenacity\__init__.py", line 413, in exc_check
+    raise retry_exc.reraise()
+          ^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\tenacity\__init__.py", line 184, in reraise
+    raise self.last_attempt.result()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\KAILASH\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\_base.py", line 449, in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\KAILASH\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\_base.py", line 401, in __get_result
+    raise self._exception
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\tenacity\__init__.py", line 473, in __call__
+    result = fn(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\_api_client.py", line 2139, in _request_once
+    errors.APIError.raise_for_response(response)
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\errors.py", line 187, in raise_for_response
+    cls.raise_error(response.status_code, response_json, response)
+  File "D:\VIT\SET_Conference\2.0\paper-orchestra\venv\Lib\site-packages\google\genai\errors.py", line 216, in raise_error
+    raise ClientError(status_code, response_json, response)
+google.genai.errors.ClientError: 404 NOT_FOUND. {'error': {'code': 404, 'message': 'models/gemini-3.1-pro-preview is not found for API version v1, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.', 'status': 'NOT_FOUND'}}
