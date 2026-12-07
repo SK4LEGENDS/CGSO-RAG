@@ -77,7 +77,7 @@ def to_messages(record: dict) -> dict:
             "source": record["source"],
             "answerable": bool(record["cited"]),
             # Gold short answer, so evaluation can check a long answer still contains it.
-            "gold": answer if record["source"] != "dolly" and record["cited"] else None,
+            "gold": answer if record["source"] not in FREE_FORM_SOURCES and record["cited"] else None,
         },
     }
 
@@ -318,15 +318,26 @@ def from_dolly(
 # and speed and learns the fuller style. Every teacher answer is filtered before use.
 
 TEACHER_SYSTEM = (
-    "You write model answers for a document assistant. Use only facts stated in the passages; "
-    "never add outside knowledge. Answer the question directly in the first sentence, as a "
-    "complete sentence, then add the supporting details, context or explanation the passages "
-    "give, combining information from different passages when it helps. A simple fact question "
-    "gets one to three sentences; an explanation, overview or summary gets up to six sentences, "
-    "and a list of several items may use '- ' bullets. Keep names, numbers and initials exactly "
-    "as written. End every sentence or bullet with the passage numbers it comes from, like [1] "
-    "or [2][3]. Do not mention the passages themselves and do not use headings."
+    "You write model answers for a document assistant. Use only the passages; never add outside "
+    "facts. Think about what the passages say together: combine information from different "
+    "passages, count, compare or order things they list, and state conclusions they clearly "
+    "support (for example that code shown in them is Python, or that a yes/no question is answered "
+    "by what they describe). Answer the question directly in the first sentence, as a complete "
+    "sentence, then add the supporting details, reasoning or explanation the passages give. A simple "
+    "fact question gets one to three sentences; an explanation, overview or summary gets up to six "
+    "sentences, and a list of several items may use '- ' bullets. Keep names, numbers and initials "
+    "exactly as written. End every sentence or bullet with the passage numbers it comes from, like "
+    "[1] or [2][3]. Do not mention the passages themselves and do not use headings."
 )
+# Sets whose answers are worked out (counts, yes/no, chained facts): the answer adds words the
+# passages do not hold ("three", "therefore", the comparison), so grounding is checked more loosely.
+REASONING_SOURCES = frozenset({"drop", "boolq", "musique"})
+# Sets whose gold answer is a long free-form text, not a short span: no gold-string check.
+FREE_FORM_SOURCES = frozenset({"dolly", "glaive_rag", "neural_rag", "qasper_free"})
+_NUMBER_WORDS = dict(enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen twenty".split()
+))
 TEACHER_MAX_WORDS = 160
 _CITE = re.compile(r"\[(\d+)\]")
 _META_TALK = re.compile(
@@ -368,8 +379,22 @@ def grounded_share(text: str, passages: list[str]) -> float:
     return sum(w in source for w in words) / len(words)
 
 
-def check_teacher_answer(text: str, record: dict, min_grounded: float = 0.75) -> tuple[str | None, str]:
+def _contains_gold(plain: str, expected: str) -> bool:
+    """The gold span is in the answer; a small whole number may be written as a word ("3" or "three")."""
+    expected = " ".join(expected.split())
+    if expected in plain:
+        return True
+    if not (expected.isdigit() and int(expected) in _NUMBER_WORDS):
+        return False
+    return re.search(r"\b" + _NUMBER_WORDS[int(expected)] + r"\b", plain) is not None
+
+
+def check_teacher_answer(
+    text: str, record: dict, min_grounded: float | None = None
+) -> tuple[str | None, str]:
     """(cleaned answer, "ok") when a teacher answer is safe to train on, else (None, reason)."""
+    if min_grounded is None:
+        min_grounded = 0.6 if record["source"] in REASONING_SOURCES else 0.75
     answer = clean_answer(_THINK.sub("", text)).strip()
     if not answer or REFUSAL.lower().rstrip(".") in answer.lower():
         return None, "empty or refused"
@@ -388,14 +413,17 @@ def check_teacher_answer(text: str, record: dict, min_grounded: float = 0.75) ->
         for sentence in _line_sentences(line):
             if not _CITE.search(sentence):
                 return None, "uncited sentence"
-    gold = record["answers"][0] if record["answers"] and record["source"] != "dolly" else None
+    gold = record["answers"][0] if record["answers"] and record["source"] not in FREE_FORM_SOURCES else None
     if gold:
         plain = " ".join(_CITE.sub("", answer).lower().split())
         expected = gold.strip().rstrip(".").lower()
         if expected in ("yes", "no"):
             if not plain.startswith(expected):
                 return None, "wrong yes/no"
-        elif " ".join(expected.split()) not in plain:
+        elif record.get("spans"):  # DROP lists several spans: every one must be in the answer
+            if not all(_contains_gold(plain, span.strip().rstrip(".").lower()) for span in record["spans"]):
+                return None, "gold answer missing"
+        elif not _contains_gold(plain, expected):
             return None, "gold answer missing"
     if grounded_share(answer, [p["text"] for p in record["passages"]]) < min_grounded:
         return None, "not grounded"

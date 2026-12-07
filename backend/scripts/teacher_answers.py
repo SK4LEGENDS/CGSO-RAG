@@ -34,6 +34,7 @@ from cgso_rag.training.sft import (  # noqa: E402
     passages_key,
     teacher_messages,
 )
+from cgso_rag.training.reasoning_sets import load_reasoning_sets  # noqa: E402
 
 
 def load_records(args: argparse.Namespace) -> dict[str, list[dict]]:
@@ -47,6 +48,10 @@ def load_records(args: argparse.Namespace) -> dict[str, list[dict]]:
     if args.dolly:
         rows = [json.loads(line) for line in args.dolly.read_text(encoding="utf-8").splitlines() if line.strip()]
         by_source["dolly"] = [r for r in from_dolly(rows, args.seed) if r["cited"]]
+    if args.reasoning:
+        # Round 3: sets that need reasoning (see cgso_rag/training/reasoning_sets.py).
+        for source, records in load_reasoning_sets(args.reasoning, args.seed).items():
+            by_source[source] = [r for r in records if r["cited"]]
     return by_source
 
 
@@ -86,7 +91,7 @@ async def run(args: argparse.Namespace) -> None:
     started = time.perf_counter()
     args.out.parent.mkdir(parents=True, exist_ok=True)
     out = args.out.open("a", encoding="utf-8")
-    quota = {source: args.per_source.get(source, args.default_per_source) for source in ("squad_v2", "hotpotqa", "dolly")}
+    quota = dict(args.per_source)
     have = Counter(json.loads(line)["source"] for line in args.out.read_text(encoding="utf-8").splitlines() if line.strip())
 
     async def worker(server: str) -> None:
@@ -131,11 +136,16 @@ def main() -> None:
     parser.add_argument("--squad", type=Path)
     parser.add_argument("--hotpot", type=Path)
     parser.add_argument("--dolly", type=Path)
+    parser.add_argument("--reasoning", type=Path, help="folder from scripts/fetch_reasoning_sets.py")
     parser.add_argument("--server", action="append", required=True, help="OpenAI-compatible base URL; repeat for more")
     parser.add_argument("--parallel", type=int, default=8, help="requests in flight per server")
     parser.add_argument("--squad-n", type=int, default=1400)
     parser.add_argument("--hotpot-n", type=int, default=1100)
     parser.add_argument("--dolly-n", type=int, default=1000)
+    parser.add_argument(
+        "--reasoning-n", default="drop=900,boolq=600,musique=700,qasper=300,qasper_free=200,glaive_rag=900,neural_rag=600",
+        help="answers to keep per reasoning set, as name=count pairs",
+    )
     parser.add_argument("--oversample", type=float, default=1.6)
     parser.add_argument("--temperature", type=float, default=0.3)
     parser.add_argument("--timeout", type=float, default=180.0)
@@ -143,6 +153,9 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=Path("data/sft/teacher.jsonl"))
     args = parser.parse_args()
     args.per_source = {"squad_v2": args.squad_n, "hotpotqa": args.hotpot_n, "dolly": args.dolly_n}
+    for pair in filter(None, args.reasoning_n.split(",")):
+        name, count = pair.split("=")
+        args.per_source[name.strip()] = int(count)
     args.default_per_source = 0
     asyncio.run(run(args))
 

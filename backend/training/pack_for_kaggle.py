@@ -24,6 +24,7 @@ INCLUDE = [
     "scripts/__init__.py",
     "scripts/build_sft_data.py",
     "scripts/teacher_answers.py",
+    "scripts/fetch_reasoning_sets.py",
     "training/train_reader.py",
     "data/sft",
     # The latest adapter (round 2 now), so the next round continues from it (`--init-adapter`), ~44 MB.

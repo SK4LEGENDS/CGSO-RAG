@@ -49,7 +49,7 @@ const SYSTEMS = ["Reader only", "Always retrieve", "CGSO-RAG (rules)", "CGSO-RAG
 const N = (count: number) => Array<number | null>(count).fill(null);
 
 export const BENCHMARK_META = {
-  updated: "2026-12-05",
+  updated: "2026-12-07",
   hardware: "Windows 11 laptop · 32 GB RAM · AMD Radeon integrated GPU (Vulkan) · no discrete GPU",
   datasets: [
     "HotpotQA (validation, distractor setting)",
@@ -190,15 +190,16 @@ export const SECTIONS: MetricSection[] = [
     id: "retrieval",
     label: "Retrieval",
     title: "Finding the right passage",
-    intro: "Gold passage found in the top k, over 451 answerable questions.",
-    columns: ["BM25 only", "Dense only", "Hybrid α = 0.2", "Hybrid α = 0.5"],
+    intro:
+      "Gold passage found in the top k, over 451 answerable questions. Question words (what, is, explain…) are dropped from every query; the last column adds the heading match the live pipeline uses.",
+    columns: ["BM25 only", "Dense only", "Hybrid α = 0.2", "Hybrid α = 0.5", "Live (α = 0.2 + headings)"],
     rows: [
-      { label: "Recall@5", values: [0.9335, 0.561, 0.9357, 0.8936], unit: "%", higherIsBetter: true },
-      { label: "Recall@1", values: [0.7871, 0.3969, 0.6851, 0.5455], unit: "%", higherIsBetter: true },
-      { label: "Mean reciprocal rank (MRR@5)", values: [0.8484, 0.4583, 0.7872, 0.6843], unit: "score", higherIsBetter: true },
-      { label: "Retrieval time (median)", values: [364.9, 341.1, 336.8, 323.3], unit: "ms", higherIsBetter: false },
+      { label: "Recall@5", values: [0.9424, 0.6075, 0.9135, 0.8914, 0.9313], unit: "%", higherIsBetter: true },
+      { label: "Recall@1", values: [0.7982, 0.3947, 0.714, 0.5698, 0.7406], unit: "%", higherIsBetter: true },
+      { label: "Mean reciprocal rank (MRR@5)", values: [0.8562, 0.4769, 0.7946, 0.7002, 0.8198], unit: "score", higherIsBetter: true },
+      { label: "Retrieval time (median)", values: [215.1, 176.2, 182.4, 150.1, 155.4], unit: "ms", higherIsBetter: false },
     ],
-    source: "451 answerable questions with gold passages; a hit is any gold passage in the top k; scripts/benchmark.py, 610 questions (300 SQuAD 2.0 dev, 300 HotpotQA dev, 10 own), 2026-12-05",
+    source: "451 answerable questions with gold passages; a hit is any gold passage in the top k; question words removed from every query; scripts/benchmark.py retrieval, 2026-12-07",
   },
   {
     id: "verification",

@@ -152,6 +152,26 @@ cites only real passages including the gold one, cites every sentence, still con
 answer (SQuAD/HotpotQA), never talks about "the passages", and at least 75% of its content words
 occur in them. Refusals stay as they are. The Reader continues from the round-2 adapter.
 
+**Reasoning, not only extraction.** Trained on SQuAD-style spans, the Reader refused anything it
+had to work out ("What language is this code in?", "List all types of branching statements"). The
+teacher may now combine passages, count, compare and state what the passages clearly imply (never
+outside facts), and round 3 adds six sets that need it (`cgso_rag/training/reasoning_sets.py`,
+downloaded by `scripts/fetch_reasoning_sets.py`):
+
+| Set | Licence | Teaches |
+|---|---|---|
+| DROP (`ucinlp/drop`) | CC BY-SA 4.0 | counting, adding, sorting, comparing |
+| BoolQ (`google/boolq`) | CC BY-SA 3.0 | yes/no answers the passage implies |
+| MuSiQue (`dgslibisey/MuSiQue`) | CC BY 4.0 | 2-3 hop questions |
+| Qasper (AllenAI release v0.3) | CC BY 4.0 | questions on a whole paper; on-topic unanswerables as refusals |
+| Glaive RAG-v1 (`glaiveai/RAG-v1`, Grounded mode only) | Apache-2.0 | written, cited answers over several documents |
+| RAG Dataset 12000 (`neural-bridge/rag-dataset-12000`) | Apache-2.0 | free-form answers from a page |
+
+For DROP, BoolQ and MuSiQue the grounding bar is 60% (a count or a "therefore" adds words), small
+numbers may be written as words ("three" for "3"), and every DROP span must appear. Free-form golds
+(Glaive, Neural Bridge, Qasper free-form) get no exact-string check. SQuAD refusals are capped at
+12% of SQuAD examples (was 25%): refusing became the Reader's habit.
+
 Notebook settings: **Accelerator = GPU T4 x2** (one teacher server per GPU), Internet on, the new
 `cgso-code` version attached. Run it as **Save Version → Save & Run All (Commit)**.
 
@@ -172,7 +192,7 @@ if not os.path.exists("/kaggle/working/scripts/build_sft_data.py"):   # the copy
     shutil.copytree(src, "/kaggle/working", dirs_exist_ok=True)
 %cd /kaggle/working
 !du -sh /kaggle/working
-assert os.path.exists("scripts/teacher_answers.py"), "old cgso-code version: attach the new one"
+assert os.path.exists("scripts/fetch_reasoning_sets.py"), "old cgso-code version: upload the new zip as a new version"
 assert os.path.exists("models/pluto-v1.0/pluto-v1.0-lora/adapter_model.safetensors")
 print("code OK")
 ```
@@ -189,6 +209,9 @@ json.dump([{"_id": r["id"], "question": r["question"], "answer": r["answer"],
             "context": list(zip(r["context"]["title"], r["context"]["sentences"])),
             "supporting_facts": list(zip(r["supporting_facts"]["title"], r["supporting_facts"]["sent_id"]))}
            for r in rows], open("hotpot.json", "w"))
+# Round 3 reasoning sets (DROP, BoolQ, MuSiQue, Qasper, Glaive RAG, Neural Bridge RAG): about 5-10 min
+!python -m scripts.fetch_reasoning_sets --out raw
+!ls -la raw
 ```
 
 ```python
@@ -218,7 +241,7 @@ print("llama-server OK")
 ```
 
 ```python
-# Cell 5: teacher answers (about 45-60 min on two T4s)
+# Cell 5: teacher answers (about 2-2.5 h on two T4s)
 import subprocess, time, httpx
 from huggingface_hub import hf_hub_download
 teacher = hf_hub_download("unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", local_dir="/tmp/teacher")
@@ -239,22 +262,23 @@ for port in (8100, 8101):
         time.sleep(5)
     else:
         raise SystemExit(f"teacher on port {port} did not start: see /tmp/teacher-{port}.log")
-!python -m scripts.teacher_answers --squad train-v2.0.json --hotpot hotpot.json --dolly dolly.jsonl --server http://127.0.0.1:8100 --server http://127.0.0.1:8101 --out data/sft/teacher.jsonl
+!python -m scripts.teacher_answers --squad train-v2.0.json --hotpot hotpot.json --dolly dolly.jsonl --reasoning raw --squad-n 1000 --hotpot-n 800 --dolly-n 800 --server http://127.0.0.1:8100 --server http://127.0.0.1:8101 --out data/sft/teacher.jsonl
 for s in servers:
     s.terminate()
 ```
 
 ```python
 # Cell 6: training data (teacher answers + refusals)
-!python -m scripts.build_sft_data --squad train-v2.0.json --hotpot hotpot.json --dolly dolly.jsonl --teacher data/sft/teacher.jsonl --require-teacher --out data/sft/public
+!python -m scripts.build_sft_data --squad train-v2.0.json --hotpot hotpot.json --dolly dolly.jsonl --reasoning raw --teacher data/sft/teacher.jsonl --require-teacher --max-refusal-share 0.12 --out data/sft/public
+!cat data/sft/public/stats.json
 !cp data/sft/public/train.jsonl data/sft/train.jsonl
 !cp data/sft/public/val.jsonl data/sft/val.jsonl
 n = sum(1 for line in open("data/sft/teacher.jsonl"))
-assert n > 1500, f"only {n} teacher answers kept - check cell 5's verdicts"
+assert n > 4000, f"only {n} teacher answers kept - check cell 5's verdicts"
 ```
 
 ```python
-# Cell 7: training, continued from round 2 (about 1-1.5 h + 15 min export)
+# Cell 7: training, continued from round 2 (about 2-3 h + 15 min export)
 !python training/train_reader.py --init-adapter models/pluto-v1.0/pluto-v1.0-lora --lr 1e-4 --out /kaggle/working/pluto-v1.0-r3 2>&1 | grep -v "it/s\]" | tail -80
 ```
 
@@ -271,6 +295,7 @@ for f in [gguf, src / "report.json", *src.glob("*.zip"), pathlib.Path("data/sft/
 shutil.rmtree(src)
 for p in ["train-v2.0.json", "dolly.jsonl", "hotpot.json"]:
     pathlib.Path(p).unlink(missing_ok=True)
+shutil.rmtree("raw", ignore_errors=True)
 !ls -la /kaggle/working/final
 ```
 
@@ -301,3 +326,5 @@ citation precision 0.96–0.97, refusal accuracy 0.78 on SQuAD's adversarial una
 - Training data: SQuAD 2.0 (CC BY-SA 4.0), HotpotQA (CC BY-SA 4.0), and the project corpus.
 - Gate: RSI-Jev (Apache-2.0). Summaries: NCM (MIT, Kumbong et al. 2026).
 - Round 3 teacher answers: Qwen3.5-9B, Qwen Team, Apache-2.0 (GGUF by Unsloth). Dolly-15k (CC BY-SA 3.0).
+- Round 3 reasoning sets: DROP (CC BY-SA 4.0), BoolQ (CC BY-SA 3.0), MuSiQue (CC BY 4.0), Qasper
+  (CC BY 4.0), Glaive RAG-v1 (Apache-2.0), neural-bridge rag-dataset-12000 (Apache-2.0).

@@ -32,6 +32,16 @@ QUESTION_WORDS = frozenset(
 )
 
 
+def keyword_tokens(text: str) -> list[str]:
+    """Tokens for keyword matching: hyphenated words also count as their parts.
+
+    "conditional-branching" in a heading must match a question about "conditional branching".
+    The dense side keeps `tokenize` unchanged, so stored vectors stay valid.
+    """
+    tokens = tokenize(text)
+    return tokens + [part for token in tokens if "-" in token for part in token.split("-") if part]
+
+
 def search_terms(query: str) -> str:
     """The query without question words; the full query when nothing else is left."""
     tokens = tokenize(query)
@@ -67,7 +77,7 @@ class BM25Index:
         document_frequency: Counter[str] = Counter()
 
         for document in documents:
-            tokens = tokenize(f"{document.title} {document.text}")
+            tokens = keyword_tokens(f"{document.title} {document.text}")
             counts = Counter(tokens)
             self.term_frequencies.append(counts)
             self.lengths.append(len(tokens))
@@ -82,7 +92,7 @@ class BM25Index:
         self.vocabulary = set(self.idf)
 
     def search(self, query: str, top_k: int = 10, allowed: set[str] | None = None) -> list[Hit]:
-        terms = set(tokenize(query))
+        terms = set(keyword_tokens(query))
         if not terms:
             return []
 
@@ -217,6 +227,12 @@ class HybridRetriever:
         self.embedder = embedder
         self.rrf_k = rrf_k
         self.alpha = alpha
+        # Switches for the retrieval study; the live pipeline keeps both on.
+        self.heading_weight = 1.0
+        self.strip_question_words = True
+        # At most this many passages under one heading: a slide title repeated on many slides
+        # (a syllabus, say) otherwise fills every slot and hides the section that answers.
+        self.per_heading = 2
         self.bm25 = BM25Index(documents, k1=k1, b=b)
         if dense is None:
             dense = DenseIndex(
@@ -252,20 +268,21 @@ class HybridRetriever:
                 return RetrievalResult([], [], [], [], 0.0, forced)
 
         depth = max(top_k * 3, 20)
-        query = search_terms(query)
+        if self.strip_question_words:
+            query = search_terms(query)
         dense_hits = self.dense.search(self.embedder.embed(query), top_k=depth, allowed=allowed)
         bm25_hits = self.bm25.search(query, top_k=depth, allowed=allowed)
 
         # A section whose heading is mostly the question's topic ("What is scala" for "what is
         # scala?") ranks as a third list, so the definition beats passages that merely mention it.
-        heading_hits = self._heading_hits(query, bm25_hits)
+        heading_hits = self._heading_hits(query, bm25_hits) if self.heading_weight > 0 else []
 
         # alpha = 0.5 weighs the two rankings equally; 1.0 is dense only, 0.0 is BM25 only.
         # Look further than top_k so overlapping windows can be skipped without losing coverage.
         fused = reciprocal_rank_fusion(
             [dense_hits, bm25_hits, heading_hits],
             k=self.rrf_k,
-            weights=[2 * self.alpha, 2 * (1 - self.alpha), 1.0],
+            weights=[2 * self.alpha, 2 * (1 - self.alpha), self.heading_weight],
         )[: top_k * 4]
 
         dense_lookup = {hit.doc_id: hit.score for hit in dense_hits}
@@ -284,6 +301,9 @@ class HybridRetriever:
                 continue
             # Neighbouring chunks share sentences; a passage already covered by an earlier one is skipped.
             if any(passages_overlap(document, earlier) for earlier in kept):
+                continue
+            heading = (document.doc, document.title.strip().lower())
+            if self.per_heading and sum((e.doc, e.title.strip().lower()) == heading for e in kept) >= self.per_heading:
                 continue
             kept.append(document)
 
@@ -335,18 +355,20 @@ class HybridRetriever:
         )
 
     def _heading_hits(self, query: str, bm25_hits: list[Hit]) -> list[Hit]:
-        """BM25 hits whose heading is at least half query terms, best-covered headings first."""
-        terms = set(tokenize(query))
+        """BM25 hits whose heading words all appear in the query, in BM25 order."""
+        terms = set(keyword_tokens(query))
         scored: list[tuple[float, int, Hit]] = []
         for rank, hit in enumerate(bm25_hits):
             document = self.by_id.get(hit.doc_id)
             if document is None:
                 continue
-            heading = {token for token in tokenize(document.title) if token not in QUESTION_WORDS}
+            heading = {
+                token for token in keyword_tokens(document.title) if token not in QUESTION_WORDS and "-" not in token
+            }
             if not heading:
                 continue
             coverage = len(heading & terms) / len(heading)
-            if coverage >= 0.5:
+            if coverage == 1.0:  # every heading word is in the question
                 scored.append((coverage, rank, hit))
         scored.sort(key=lambda item: (-item[0], item[1]))
         return [Hit(hit.doc_id, coverage) for coverage, _, hit in scored]
@@ -359,16 +381,33 @@ class HybridRetriever:
         reading order, shared round-robin across the selected documents.
         """
         names = list(dict.fromkeys(sources))
-        per_doc: dict[str, list[Document]] = {name: [] for name in names}
-        seen: set[tuple[str, str]] = set()
+        chunks: dict[str, list[Document]] = {name: [] for name in names}
         for document in self.documents:  # index order is reading order within a document
-            if document.doc not in per_doc:
-                continue
-            key = (document.doc, document.title.strip().lower())
-            if key in seen:
-                continue
-            seen.add(key)
-            per_doc[document.doc].append(document)
+            if document.doc in chunks:
+                chunks[document.doc].append(document)
+
+        per_doc: dict[str, list[Document]] = {}
+        for name, found in chunks.items():
+            headings: set[str] = set()
+            chosen = []
+            for index, document in enumerate(found):
+                heading = document.title.strip().lower()
+                if heading not in headings:
+                    headings.add(heading)
+                    chosen.append(index)
+            # Few or no headings (plain text files): top up with passages spread evenly through
+            # the document, so the overview does not read only its first paragraph.
+            rest = [index for index in range(len(found)) if index not in set(chosen)]
+            missing = min(len(rest), top_k - len(chosen))
+            if missing > 0:
+                step = len(rest) / missing
+                chosen += [rest[int(i * step)] for i in range(missing)]
+            kept: list[Document] = []
+            for index in sorted(chosen):
+                # Neighbouring chunks share sentences; show each passage once.
+                if not any(passages_overlap(found[index], earlier) for earlier in kept):
+                    kept.append(found[index])
+            per_doc[name] = kept
 
         picked: list[Document] = []
         for rank in range(max((len(found) for found in per_doc.values()), default=0)):

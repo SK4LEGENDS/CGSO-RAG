@@ -455,8 +455,14 @@ def retrieval_study(args: argparse.Namespace) -> None:
     retriever = build_components(bench_config()).retriever
     questions = [q for q in load_questions() if q["answerable"] and q["gold_docs"]]
     results = {}
-    for name, alpha in (("bm25", 0.0), ("dense", 1.0), ("hybrid_0.2", 0.2), ("hybrid_0.5", 0.5)):
-        retriever.alpha = alpha
+    # (name, alpha, heading weight, passages per heading). Question words are dropped in every
+    # setup; "live" is what the pipeline runs (heading match + at most 2 passages per heading).
+    variants = (
+        ("bm25", 0.0, 0.0, 0), ("dense", 1.0, 0.0, 0), ("hybrid_0.2", 0.2, 0.0, 0),
+        ("hybrid_0.5", 0.5, 0.0, 0), ("live", 0.2, 1.0, 2),
+    )
+    for name, alpha, heading_weight, per_heading in variants:
+        retriever.alpha, retriever.heading_weight, retriever.per_heading = alpha, heading_weight, per_heading
         r1 = r5 = rr = 0.0
         times = []
         for q in questions:
@@ -921,14 +927,15 @@ def fill_site(args: argparse.Namespace) -> None:
                            "(the seed corpus plus SQuAD paragraphs), scripts/benchmark.py ncm")
     if "retrieval" in m:
         rt = m["retrieval"]
-        order = ("bm25", "dense", "hybrid_0.2", "hybrid_0.5")
+        order = ("bm25", "dense", "hybrid_0.2", "hybrid_0.5", "live")
         rows["retrieval"] = {
             "Recall@5": [_r(rt[k]["recall@5"]) for k in order], "Recall@1": [_r(rt[k]["recall@1"]) for k in order],
             "Mean reciprocal rank (MRR@5)": [_r(rt[k]["mrr@5"]) for k in order],
             "Retrieval time (median)": [_r(rt[k]["median_ms"], 1) for k in order],
         }
         sources["retrieval"] = (f"{rt['bm25']['questions']} answerable questions with gold passages; a hit is any "
-                                f"gold passage in the top k; {run}")
+                                f"gold passage in the top k; question words removed from every query; "
+                                f"scripts/benchmark.py retrieval, {args.date}")
     if "security" in m:
         sec = m["security"]
         rows["security"] = {

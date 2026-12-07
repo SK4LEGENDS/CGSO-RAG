@@ -5,6 +5,8 @@ Sources (any subset):
   --hotpot  HotpotQA distractor JSON               multi-hop, two citations
   --dolly   databricks-dolly-15k JSONL             longer answers (summaries, explanations), not capped by --limit
   --own     JSONL {"id","question","answers"}      the project corpus, passages from the live retriever
+  --reasoning  folder from scripts/fetch_reasoning_sets.py   round 3: DROP, BoolQ, MuSiQue, Qasper, Glaive RAG,
+            Neural Bridge RAG (needs teacher answers; Qasper's unanswerable questions become refusals)
   --summaries  JSONL {"key","summary"} from NCM    optional compressed passages (see sft.apply_compression)
   --teacher JSONL from scripts/teacher_answers.py   round 3: complete, explained answers replace short targets;
             with --require-teacher, answerable examples without a teacher answer are left out
@@ -39,6 +41,7 @@ from cgso_rag.training.sft import (  # noqa: E402
     split_of,
     to_messages,
 )
+from cgso_rag.training.reasoning_sets import load_reasoning_sets  # noqa: E402
 
 
 def own_records(path: Path, top_k: int) -> list[dict]:
@@ -98,6 +101,7 @@ def main() -> None:
     parser.add_argument("--hotpot", type=Path)
     parser.add_argument("--dolly", type=Path)
     parser.add_argument("--own", type=Path)
+    parser.add_argument("--reasoning", type=Path)
     parser.add_argument("--summaries", type=Path)
     parser.add_argument("--teacher", type=Path)
     parser.add_argument("--require-teacher", action="store_true")
@@ -107,8 +111,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--out", type=Path, default=Path("data/sft"))
     args = parser.parse_args()
-    if not (args.squad or args.hotpot or args.dolly or args.own):
-        parser.error("give at least one of --squad, --hotpot, --dolly, --own")
+    if not (args.squad or args.hotpot or args.dolly or args.own or args.reasoning):
+        parser.error("give at least one of --squad, --hotpot, --dolly, --own, --reasoning")
 
     rng = random.Random(args.seed)
     teacher: dict[str, dict] = {}
@@ -131,6 +135,12 @@ def main() -> None:
     if args.dolly:
         rows = [json.loads(line) for line in args.dolly.read_text(encoding="utf-8").splitlines() if line.strip()]
         records += cap(prepare(list(from_dolly(rows, args.seed))), None, 0.15, rng)
+    if args.reasoning:
+        # Answerable records only count with a teacher answer (their gold answers are short spans,
+        # numbers or free text, not finished answers); Qasper's unanswerables are on-topic refusals.
+        for source, found in load_reasoning_sets(args.reasoning, args.seed).items():
+            kept = apply_teacher(found, teacher, require=True)
+            records += cap(kept, args.limit, args.max_refusal_share if source == "qasper" else 0.0, rng)
     if args.own:
         # Own-corpus refusals are real retrieval misses: keep all of them.
         records += prepare(own_records(args.own, PASSAGES_PER_EXAMPLE))
