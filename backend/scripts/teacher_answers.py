@@ -4,7 +4,8 @@ Builds the same records as `build_sft_data` (same converters and seed, so record
 samples answerable ones per source, and asks an OpenAI-compatible server (llama-server with
 Qwen3.5-9B on Kaggle) for an answer from the same passages. Every answer goes through
 `sft.check_teacher_answer`; accepted ones are appended to --out as {"id", "source", "passages_key", "target"}.
-The run resumes: ids already in --out are skipped.
+Rejected answers go to <out>.rejected.jsonl with the reason, so a later filter change can
+re-check them without asking the teacher again. The run resumes: ids already in --out are skipped.
 
 Usage (from backend/, next to the training notebook):
     python -m scripts.teacher_answers --squad train-v2.0.json --hotpot hotpot.json --dolly dolly.jsonl \
@@ -26,7 +27,9 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from cgso_rag.training.reasoning_sets import load_reasoning_sets  # noqa: E402
 from cgso_rag.training.sft import (  # noqa: E402
+    REASONING_SOURCES,
     check_teacher_answer,
     from_dolly,
     from_hotpotqa,
@@ -34,7 +37,6 @@ from cgso_rag.training.sft import (  # noqa: E402
     passages_key,
     teacher_messages,
 )
-from cgso_rag.training.reasoning_sets import load_reasoning_sets  # noqa: E402
 
 
 def load_records(args: argparse.Namespace) -> dict[str, list[dict]]:
@@ -77,8 +79,10 @@ async def run(args: argparse.Namespace) -> None:
     for source, records in load_records(args).items():
         rng.shuffle(records)
         want = args.per_source.get(source, args.default_per_source)
-        # Ask for more than needed: the filter rejects some answers.
-        todo += [r for r in records[: int(want * args.oversample)] if r["id"] not in done]
+        # Ask for more than needed: the filter rejects some answers, and more of the worked-out
+        # ones (DROP, BoolQ, MuSiQue, HotpotQA). A source stops being asked once its quota is met.
+        factor = args.oversample_reasoning if source in REASONING_SOURCES | {"hotpotqa"} else args.oversample
+        todo += [r for r in records[: int(want * factor)] if r["id"] not in done]
     rng.shuffle(todo)
     print(f"{len(done)} already done, {len(todo)} to ask across {len(args.server)} server(s)", flush=True)
 
@@ -91,6 +95,7 @@ async def run(args: argparse.Namespace) -> None:
     started = time.perf_counter()
     args.out.parent.mkdir(parents=True, exist_ok=True)
     out = args.out.open("a", encoding="utf-8")
+    rejected_out = args.out.with_suffix(".rejected.jsonl").open("a", encoding="utf-8")
     quota = dict(args.per_source)
     have = Counter(json.loads(line)["source"] for line in args.out.read_text(encoding="utf-8").splitlines() if line.strip())
 
@@ -108,6 +113,8 @@ async def run(args: argparse.Namespace) -> None:
                 answer, reason = check_teacher_answer(text, record)
                 reasons[reason] += 1
                 if answer is None:
+                    row = {"id": record["id"], "source": record["source"], "reason": reason, "text": text}
+                    rejected_out.write(json.dumps(row, ensure_ascii=False) + "\n")
                     continue
                 have[record["source"]] += 1
                 accepted[record["source"]] += 1
@@ -124,6 +131,7 @@ async def run(args: argparse.Namespace) -> None:
     workers = [worker(server) for server in args.server for _ in range(args.parallel)]
     await asyncio.gather(*workers)
     out.close()
+    rejected_out.close()
 
     print("\nverdicts:", json.dumps(dict(reasons.most_common()), indent=1))
     print("kept this run:", dict(accepted), "· total in file:", dict(have))
@@ -147,6 +155,7 @@ def main() -> None:
         help="answers to keep per reasoning set, as name=count pairs",
     )
     parser.add_argument("--oversample", type=float, default=1.6)
+    parser.add_argument("--oversample-reasoning", type=float, default=3.0, help="for DROP, BoolQ, MuSiQue and HotpotQA")
     parser.add_argument("--temperature", type=float, default=0.3)
     parser.add_argument("--timeout", type=float, default=180.0)
     parser.add_argument("--seed", type=int, default=17)

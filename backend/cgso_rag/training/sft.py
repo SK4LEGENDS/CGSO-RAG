@@ -340,11 +340,31 @@ _NUMBER_WORDS = dict(enumerate(
 ))
 TEACHER_MAX_WORDS = 160
 _CITE = re.compile(r"\[(\d+)\]")
+# Talk about the prompt itself ("the passages", "the provided text", "passage 2"). Ordinary
+# phrases such as "according to the 2011 census" or "the text of the treaty" are content.
 _META_TALK = re.compile(
-    r"\b(?:the|these|both|provided|given) (?:provided |given )?(?:passages?|text|context|documents?)\b"
-    r"|\bpassage \d|\baccording to\b",
+    r"\b(?:the|these|both|all|each) (?:provided |given |above |retrieved )?passages?\b"
+    r"|\b(?:provided|given|above|retrieved) (?:passages?|texts?|context|documents?|sources?|information)\b"
+    r"|\bpassages? \[?\d"
+    r"|\bthe context\b",
     re.IGNORECASE,
 )
+# Removable lead-ins and asides: "According to the passages, X" -> "X".
+_META_LEAD = re.compile(
+    r"^(?:(?:according to|based on|as (?:stated|described|mentioned|noted|shown) in|from|in) "
+    r"(?:the |these )?(?:provided |given |above |retrieved )?"
+    r"(?:passages?|texts?|context|documents?|sources?|information)(?: \[?\d+\]?)?"
+    r"|the (?:provided |given )?(?:passages?|texts?|context) (?:states?|says?|shows?|explains?|indicates?|"
+    r"mentions?|notes?|describes?|suggests?)(?: that)?)[,:]?\s+",
+    re.IGNORECASE,
+)
+_META_ASIDE = re.compile(
+    r",? (?:as|which is) (?:stated|described|mentioned|noted|shown|explained) in (?:the |these )?"
+    r"(?:provided |given )?(?:passages?|texts?|context|documents?)(?: \[?\d+\]?)?(?=[,.;\[]|$)",
+    re.IGNORECASE,
+)
+# A citation written after the full stop ("... station. [2]") belongs to that sentence.
+_CITE_AFTER_STOP = re.compile(r"([.!?])((?:\s*\[\d+\])+)")
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
@@ -389,15 +409,67 @@ def _contains_gold(plain: str, expected: str) -> bool:
     return re.search(r"\b" + _NUMBER_WORDS[int(expected)] + r"\b", plain) is not None
 
 
+def _strip_meta(sentence: str) -> str:
+    """Remove a lead-in or aside about the passages; the facts stay as written."""
+    stripped = _META_ASIDE.sub("", _META_LEAD.sub("", sentence, count=1))
+    if stripped != sentence and stripped[:1].islower():
+        stripped = stripped[0].upper() + stripped[1:]
+    return stripped
+
+
+def _end_with_citation(sentence: str, marks: str) -> str:
+    """Put citation marks before the sentence's final stop: "X." + "[2]" -> "X [2]."."""
+    end = sentence[-1] if sentence[-1] in ".!?" else "."
+    body = sentence[:-1].rstrip() if sentence[-1] in ".!?" else sentence
+    return f"{body} {marks}{end}"
+
+
+def repair_teacher_answer(answer: str, passages: list[str]) -> str:
+    """Fix style slips that would otherwise throw a correct answer away.
+
+    * a citation written after the full stop moves before it;
+    * lead-ins such as "According to the passages," are removed;
+    * a sentence without a citation gets the passage that best covers its content words, only
+      when that passage is already cited elsewhere in the answer, is the best match among all the
+      passages, and holds at least 60% of the sentence's content words. Otherwise the sentence
+      is left uncited and the filter rejects the answer.
+    Nothing is added beyond citation marks, so the facts checks that follow are unchanged.
+    """
+    answer = _CITE_AFTER_STOP.sub(lambda m: " " + "".join(m.group(2).split()) + m.group(1), answer)
+    cited = sorted({int(m) - 1 for m in _CITE.findall(answer) if 1 <= int(m) <= len(passages)})
+    lines = []
+    for line in answer.splitlines():
+        marker_match = _LIST_MARKER.match(line)
+        marker = marker_match.group(1) if marker_match else ""
+        fixed = []
+        for sentence in _line_sentences(line[len(marker):]):
+            sentence = _strip_meta(sentence)
+            if not _CITE.search(sentence) and cited:
+                words = _content_words(_CITE.sub(" ", sentence))
+                overlap = [len(words & _content_words(p)) for p in passages]
+                best = max(range(len(passages)), key=lambda i: (overlap[i], -i))
+                if best in cited and words and overlap[best] >= 0.6 * len(words):
+                    sentence = _end_with_citation(sentence, f"[{best + 1}]")
+            fixed.append(sentence)
+        if fixed:
+            lines.append(marker + " ".join(fixed))
+    return "\n".join(lines)
+
+
 def check_teacher_answer(
     text: str, record: dict, min_grounded: float | None = None
 ) -> tuple[str | None, str]:
-    """(cleaned answer, "ok") when a teacher answer is safe to train on, else (None, reason)."""
+    """(cleaned answer, "ok") when a teacher answer is safe to train on, else (None, reason).
+
+    Style slips (a citation after the stop, a missing citation that one cited passage clearly
+    covers, "According to the passages, ...") are repaired first; facts are never changed.
+    """
     if min_grounded is None:
         min_grounded = 0.6 if record["source"] in REASONING_SOURCES else 0.75
     answer = clean_answer(_THINK.sub("", text)).strip()
     if not answer or REFUSAL.lower().rstrip(".") in answer.lower():
         return None, "empty or refused"
+    answer = repair_teacher_answer(answer, [p["text"] for p in record["passages"]])
     words = len(_WORD.findall(_CITE.sub("", answer).lower().replace("'", "")))
     if words < 6 or words > TEACHER_MAX_WORDS:  # a full sentence, not a bare span
         return None, "length"

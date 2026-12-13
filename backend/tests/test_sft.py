@@ -198,13 +198,54 @@ def test_teacher_answer_is_kept_when_full_cited_and_grounded() -> None:
         ("The plant is powered by 3,200 solar panels on 6 acres [4].", "bad citations"),
         ("The plant is powered by 3,200 solar panels on 6 acres [1].", "misses the gold passage"),
         ("The plant is powered by solar panels on 6 acres near the station [2].", "gold answer missing"),
-        ("The plant is powered by 3,200 solar panels. They sit on 6 acres [2].", "uncited sentence"),
-        ("According to the passages, the plant uses 3,200 solar panels on 6 acres [2].", "mentions the passages"),
+        ("The plant is powered by 3,200 solar panels on 6 acres [2]. Everyone loves it.", "uncited sentence"),
+        ("The plant uses 3,200 solar panels on 6 acres, as passage 2 explains [2].", "mentions the passages"),
         ("The plant is powered by 3,200 solar panels imported from Germany in 1995 [2].", "not grounded"),
     ],
 )
 def test_teacher_answer_filter_rejects(answer: str, reason: str) -> None:
     assert sft.check_teacher_answer(answer, _teacher_record()) == (None, reason)
+
+
+@pytest.mark.parametrize(
+    ("answer", "repaired"),
+    [
+        # citation written after the full stop
+        (
+            "The plant is powered by 3,200 solar panels. [2]",
+            "The plant is powered by 3,200 solar panels [2].",
+        ),
+        # a sentence without a citation takes the cited passage it clearly comes from
+        (
+            "The plant is powered by 3,200 solar panels. They sit on 6 acres near the railway station [2].",
+            "The plant is powered by 3,200 solar panels [2]. They sit on 6 acres near the railway station [2].",
+        ),
+        # a lead-in about the passages is removed and the sentence recapitalised
+        (
+            "According to the passages, the plant uses 3,200 solar panels on 6 acres [2].",
+            "The plant uses 3,200 solar panels on 6 acres [2].",
+        ),
+        (
+            "The plant uses 3,200 solar panels, as described in the passages [2].",
+            "The plant uses 3,200 solar panels [2].",
+        ),
+    ],
+)
+def test_teacher_answer_style_slips_are_repaired(answer: str, repaired: str) -> None:
+    assert sft.check_teacher_answer(answer, _teacher_record()) == (repaired, "ok")
+
+
+def test_repair_never_cites_a_passage_the_answer_did_not_cite() -> None:
+    # Passage 3 holds "Kottai Lake", but the answer cites only [2]: the sentence stays uncited.
+    answer = "The plant is powered by 3,200 solar panels [2]. A second plant near Kottai Lake is planned."
+    assert sft.check_teacher_answer(answer, _teacher_record()) == (None, "uncited sentence")
+
+
+def test_ordinary_according_to_is_not_talk_about_the_passages() -> None:
+    record = _teacher_record()
+    record["passages"][1]["text"] += " According to the 2011 census, the town has 3,200 homes."
+    answer = "The plant is powered by 3,200 solar panels on 6 acres [2]. According to the 2011 census, the town has 3,200 homes [2]."
+    assert sft.check_teacher_answer(answer, record) == (answer, "ok")
 
 
 def test_teacher_yes_no_answer_must_lead_with_the_gold() -> None:

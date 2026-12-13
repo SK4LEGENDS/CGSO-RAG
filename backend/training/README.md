@@ -152,6 +152,15 @@ cites only real passages including the gold one, cites every sentence, still con
 answer (SQuAD/HotpotQA), never talks about "the passages", and at least 75% of its content words
 occur in them. Refusals stay as they are. The Reader continues from the round-2 adapter.
 
+**Repairs before the filter (2026-12-13).** The first round-3 run (2026-12-11) kept 3,840 of 10,880
+answers; 80% of the rejections were style, not facts: 3,076 "uncited sentence" and 2,534 "mentions
+the passages". `sft.repair_teacher_answer` now moves a citation written after the full stop, removes
+lead-ins such as "According to the passages,", and cites an uncited sentence only when one passage
+holds at least 60% of its content words, is the best match of all three and is already cited in the
+answer. The meta-talk check no longer rejects ordinary phrases ("according to the 2011 census").
+DROP, BoolQ, MuSiQue and HotpotQA are asked 3x their quota (others 1.6x), as they kept the fewest.
+Rejected answers are saved to `teacher.rejected.jsonl` with the reason.
+
 **Reasoning, not only extraction.** Trained on SQuAD-style spans, the Reader refused anything it
 had to work out ("What language is this code in?", "List all types of branching statements"). The
 teacher may now combine passages, count, compare and state what the passages clearly imply (never
@@ -173,7 +182,10 @@ numbers may be written as words ("three" for "3"), and every DROP span must appe
 12% of SQuAD examples (was 25%): refusing became the Reader's habit.
 
 Notebook settings: **Accelerator = GPU T4 x2** (one teacher server per GPU), Internet on, the new
-`cgso-code` version attached. Run it as **Save Version → Save & Run All (Commit)**.
+`cgso-code` version attached. Run it as **Save Version → Save & Run All (Commit)**, never as an
+interactive session: on 2026-12-11 an interactive session reset between cells 6 and 7 and
+`/kaggle/working` (code, data and 3,840 teacher answers) was lost. A commit runs on Kaggle's side
+with the browser closed and keeps `/kaggle/working` as the version's Output.
 
 ```python
 # Cell 1: install
@@ -241,8 +253,8 @@ print("llama-server OK")
 ```
 
 ```python
-# Cell 5: teacher answers (about 2-2.5 h on two T4s)
-import subprocess, time, httpx
+# Cell 5: teacher answers (about 3-4 h on two T4s)
+import os, shutil, subprocess, time, httpx
 from huggingface_hub import hf_hub_download
 teacher = hf_hub_download("unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", local_dir="/tmp/teacher")
 servers = []
@@ -265,6 +277,11 @@ for port in (8100, 8101):
 !python -m scripts.teacher_answers --squad train-v2.0.json --hotpot hotpot.json --dolly dolly.jsonl --reasoning raw --squad-n 1000 --hotpot-n 800 --dolly-n 800 --server http://127.0.0.1:8100 --server http://127.0.0.1:8101 --out data/sft/teacher.jsonl
 for s in servers:
     s.terminate()
+# Keep the teacher answers in Output even if a later cell fails.
+os.makedirs("/kaggle/working/final", exist_ok=True)
+for name in ("teacher.jsonl", "teacher.rejected.jsonl"):
+    shutil.copy2(f"data/sft/{name}", f"/kaggle/working/final/{name}")
+!wc -l /kaggle/working/final/teacher*.jsonl
 ```
 
 ```python
@@ -274,7 +291,8 @@ for s in servers:
 !cp data/sft/public/train.jsonl data/sft/train.jsonl
 !cp data/sft/public/val.jsonl data/sft/val.jsonl
 n = sum(1 for line in open("data/sft/teacher.jsonl"))
-assert n > 4000, f"only {n} teacher answers kept - check cell 5's verdicts"
+assert n > 3000, f"only {n} teacher answers kept - check cell 5's verdicts"
+print(n, "teacher answers")
 ```
 
 ```python
@@ -290,7 +308,7 @@ gguf = src / "pluto-v1.0-Q4_K_M.gguf"
 if not gguf.exists():
     raise SystemExit(f"No model at {gguf}: training (cell 7) did not finish.")
 out = pathlib.Path("/kaggle/working/final"); out.mkdir(exist_ok=True)
-for f in [gguf, src / "report.json", *src.glob("*.zip"), pathlib.Path("data/sft/teacher.jsonl")]:
+for f in [gguf, src / "report.json", *src.glob("*.zip")]:
     shutil.copy2(f, out / f.name)
 shutil.rmtree(src)
 for p in ["train-v2.0.json", "dolly.jsonl", "hotpot.json"]:
@@ -299,8 +317,8 @@ shutil.rmtree("raw", ignore_errors=True)
 !ls -la /kaggle/working/final
 ```
 
-Download `final/`: the GGUF, `report.json`, `pluto-v1.0-lora.zip` and `teacher.jsonl` (the
-teacher answers, for the paper). `report.json` adds `gold_answer_match` (full answers that still
+Download `final/`: the GGUF, `report.json`, `pluto-v1.0-lora.zip`, `teacher.jsonl` (the
+teacher answers, for the paper) and `teacher.rejected.jsonl`. `report.json` adds `gold_answer_match` (full answers that still
 contain the dataset's short answer) and `mean_answer_words`.
 
 ## 4. On this machine: run it
