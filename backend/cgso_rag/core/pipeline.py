@@ -26,6 +26,7 @@ from cgso_rag.core.ncm import MODEL_NAME as NCM_MODEL
 from cgso_rag.core.ncm import NCMClient, NCMError, summary_problem, wants_summary
 from cgso_rag.core.retrieval import HybridRetriever, RetrievalResult
 from cgso_rag.core.rsi_jev import RouterClient
+from cgso_rag.core.table_check import check_table_claim
 from cgso_rag.core.tso import ThresholdOptimizer
 from cgso_rag.core.types import (
     Action,
@@ -243,10 +244,98 @@ class Pipeline:
         return None
 
     async def _check_claims(self, claims: list[str], sources: list[Source]) -> list[ClaimCheck]:
-        """All claims in one router call when the router supports it, else one call each."""
-        if hasattr(self.router, "verify_claims"):
-            return await self.router.verify_claims(claims, sources)  # type: ignore[attr-defined]
-        return [await self.router.verify_claim(claim, sources) for claim in claims]
+        """Table claims are settled exactly first; the rest go to RSI-Jev.
+
+        RSI-Jev cannot compare numbers, so "South had the highest sales (980)" failed against
+        the table it came from. `check_table_claim` decides value and highest/lowest claims
+        about labelled table rows and returns None for everything else. The remaining claims
+        go to the router in one call when it supports that, else one call each.
+        """
+        decided = [check_table_claim(claim, sources) for claim in claims]
+        pending = [claim for claim, verdict in zip(claims, decided, strict=True) if verdict is None]
+        if len(pending) < len(claims):
+            logger.info("table check decided %d of %d claims", len(claims) - len(pending), len(claims))
+        if not pending:
+            checked: list[ClaimCheck] = []
+        elif hasattr(self.router, "verify_claims"):
+            checked = list(await self.router.verify_claims(pending, sources))  # type: ignore[attr-defined]
+        else:
+            checked = [await self.router.verify_claim(claim, sources) for claim in pending]
+        answers = iter(checked)
+        return [verdict if verdict is not None else next(answers) for verdict in decided]
+
+    async def _verified_alternative(
+        self,
+        question: str,
+        draft: str,
+        samples: list[str],
+        sources: list[Source],
+        budget: Budget,
+        limit,  # noqa: ANN001
+    ) -> tuple[str, list[ClaimCheck], int] | None:
+        """The first other answer to the same question that RSI-Jev can confirm.
+
+        Used when no claim of the draft is supported. The candidates are the self-consistency
+        samples already written for the confidence score; when SCS was skipped, up to
+        `scs_samples - 1` are sampled now within the LLM budget. A candidate is taken only if
+        its first claim (the direct answer) is confirmed, and its unsupported claims are
+        removed, so the retry never shows text that was not checked against the passages.
+        Returns (answer, claims, removed claims) or None.
+        """
+        seen = {" ".join(draft.split()).lower()}
+
+        async def confirmed(text: str) -> tuple[str, list[ClaimCheck], int] | None:
+            key = " ".join(text.split()).lower()
+            if not key or key in seen or is_refusal(text):
+                return None
+            seen.add(key)
+            pieces = split_answer(trim_to_sentence(text))
+            checkable = [(index, piece) for index, piece in enumerate(pieces) if piece.claim]
+            if not checkable:
+                return None
+            checks = await self._check_claims([piece.claim or "" for _, piece in checkable], sources)
+            # The first sentence is the direct answer; a candidate whose answer is not confirmed
+            # would be cut down to side remarks ("West had a warehouse closure") that answer nothing.
+            if not (checks[0].checked and checks[0].supported):
+                return None
+            rejected = {
+                index
+                for (index, _), check in zip(checkable, checks, strict=True)
+                if check.checked and not check.supported
+            }
+            return join_pieces(pieces, rejected), checks, len(rejected)
+
+        for text in samples:
+            if budget.expired():
+                limit("deadline reached while checking other answers")
+                return None
+            if (found := await confirmed(text)) is not None:
+                return found
+        if samples:
+            return None
+
+        # SCS was skipped, so no samples exist: draw them now, checking each as it arrives.
+        for variant in range(1, max(0, self.config.confidence.scs_samples - 1) + 1):
+            if not budget.can_call_llm() or budget.expired():
+                limit("retry sampling cut short by the budget")
+                return None
+            llm_started = time.perf_counter()
+            sample = await self.llm.generate(
+                GenerationRequest(
+                    question=question,
+                    passages=sources,
+                    mode="variant",
+                    variant=variant,
+                    max_tokens=self.config.generation.max_tokens,
+                    temperature=self.config.generation.temperature,
+                )
+            )
+            budget.llm_calls += 1
+            budget.tokens += sample.tokens
+            _log_llm_call(f"retry variant {variant}", sample.tokens, llm_started)
+            if (found := await confirmed(sample.text)) is not None:
+                return found
+        return None
 
     async def _draft(self, request: GenerationRequest, emit) -> Any:  # noqa: ANN001
         """One draft. Streams tokens through `emit("token", ...)` when the model supports it."""
@@ -678,15 +767,42 @@ class Pipeline:
                 if unknown:
                     notes.append(f"{len(unknown)} claim(s) could not be checked; kept as written")
 
-                if rejected and len(rejected) < len(checkable):
+                # The first sentence is the direct answer. If it is rejected, removing it would
+                # leave side remarks that no longer answer the question, so that case is treated
+                # like "nothing confirmed".
+                lead_rejected = bool(checkable) and checkable[0][0] in rejected
+                if rejected and not lead_rejected and len(rejected) < len(checkable):
                     # Remove what the sources do not support; never write new text in its place.
                     answer = join_pieces(pieces, rejected)
                     notes.append(f"answer repaired: {len(rejected)} unsupported claim(s) removed")
                 elif rejected:
-                    # Nothing was confirmed. A rewrite from zero supported claims can only invent
-                    # text, so the draft stays and is marked unverified.
+                    # The answer itself was not confirmed. A rewrite from zero supported claims can
+                    # only invent text, so instead try the other answers Pluto wrote for the same
+                    # question and take the first one whose answer RSI-Jev confirms. If none is
+                    # confirmed, the draft stays and is marked unverified.
+                    alternative = await self._verified_alternative(
+                        question, answer, answers[1:], sources, budget, limit
+                    )
+                    if alternative is not None:
+                        answer, claims, removed = alternative
+                        notes.append(
+                            "the first draft's answer could not be confirmed; another answer that RSI-Jev "
+                            "confirms is shown instead"
+                            + (f" ({removed} unsupported claim(s) removed)" if removed else "")
+                        )
+                        step(
+                            "verify",
+                            "Claims verified",
+                            f"{len(checkable)} claims · {len(rejected)} unsupported · first draft replaced",
+                        )
+                        step(
+                            "retry",
+                            "Other answer verified",
+                            f"{len(claims)} claims · {removed} unsupported · shown instead of the first draft",
+                        )
+                        break
                     unverified = True
-                    notes.append("no claim could be confirmed against the sources; the draft is shown unverified")
+                    notes.append("the answer could not be confirmed against the sources; the draft is shown unverified")
                 step(
                     "verify",
                     "Claims verified",

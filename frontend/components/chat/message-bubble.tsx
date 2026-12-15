@@ -109,7 +109,7 @@ export function MessageBubble({
 
           {meta?.unverified ? (
             <p className="mt-3 border-t border-bone/70 pt-2 text-xs text-verify">
-              Shown unverified: no claim could be confirmed against the sources.
+              Shown unverified: the answer could not be confirmed against your documents.
             </p>
           ) : null}
           {meta?.truncated ? (
