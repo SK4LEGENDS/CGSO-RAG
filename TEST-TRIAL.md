@@ -1,7 +1,9 @@
 # Test trial checklist
 
-Checked on 2026-12-06: 235 backend tests pass, the frontend typechecks and builds, and a real
-question goes through Pluto V1.0 (Vulkan llama-server) and RSI-Jev in the browser.
+Checked on 2026-12-15: 295 backend tests pass, the frontend typechecks, and real questions go
+through Pluto V1.0 **round 3** (Vulkan llama-server) and RSI-Jev in the browser. Two document sets
+with expected answers are in `test-documents/` (set 1: 5 files, 47 questions) and
+`test-documents/set-2/` (7 files in 7 formats, 52 questions).
 
 ## Start
 
@@ -27,9 +29,17 @@ The side panel (top-right icon) has three tabs: **Confidence** (C score and sign
 
 ## Known limits (say so if asked)
 
-- Answers are short ("ATP and NADPH [1]."). Round-3 training fixes this.
-- The gate rarely accepts outright: only about 1.5% of drafts clear θ_high, so most answers go
-  through **Verify**. Threshold re-tuning is still to do.
+- Round 3 writes full, explained answers (about 68 words), so an answer takes 5–15 s
+  (median 7.6 s over 31 questions on 2026-12-15), most of it in verification.
+- The gate almost never accepts outright: 30 of 31 answers on 2026-12-15 went through **Verify**.
+  Threshold re-tuning is still to do.
+- An orange "Shown unverified" note means RSI-Jev could not confirm the answer's first sentence and
+  no other sampled answer was confirmed either. RSI-Jev cannot do arithmetic; claims about table
+  values and highest/lowest are now checked exactly in code instead, but sums, averages and
+  "higher than" across sentences still go to RSI-Jev and are often unconfirmed.
+- Documents uploaded before 2026-12-15 keep the old one-line table format: delete and upload
+  them again.
+- Borderless tables in PDFs are read as running text.
 - Each answer spends about 0.8 s in the RSI-Jev gate on the CPU, which is why CGSO-RAG is slower
   than plain retrieval.
 - The UI still says "CGSO-RAG"; the rename to Pluto 2.0 is in progress.
