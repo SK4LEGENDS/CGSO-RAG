@@ -42,7 +42,7 @@ def test_markdown_headings_tables_and_code() -> None:
     kinds = [block.type for block in document.blocks]
     assert kinds == ["heading", "paragraph", "heading", "table", "code"]
     table = next(block for block in document.blocks if block.type == "table")
-    assert "columns: Grade | Days" in table.text and "A | 20" in table.text
+    assert table.text == "- Grade: A; Days: 20."
 
 
 def test_html_skips_scripts_and_keeps_metadata() -> None:
@@ -62,8 +62,24 @@ def test_csv_becomes_table_blocks_with_headers() -> None:
     rows = ["name,score"] + [f"student{i},{i}" for i in range(30)]
     document = parse_bytes("scores.csv", "\n".join(rows).encode())
     tables = [b for b in document.blocks if b.type == "table"]
-    assert len(tables) == 2  # 30 rows in groups of 25
-    assert all(t.text.count("columns: name | score") == 1 for t in tables)
+    assert len(tables) == 3  # 30 rows in groups of 12
+    assert tables[0].text.splitlines()[:3] == ["scores.csv", "(rows 1–12 of 30)", "- name: student0; score: 0."]
+    assert tables[2].text.splitlines()[1] == "(rows 25–30 of 30)"
+    assert all(len(t.text.splitlines()) <= 14 for t in tables)  # caption, row range, at most 12 rows
+
+
+def test_table_rows_label_every_value_with_its_column() -> None:
+    from cgso_rag.ingest.parsers import render_table
+
+    header = ["Region", "Product", "September units", ""]
+    rows = [["North", "AeroFan Mini", "640", "x"], ["South", "AeroFan Mini", "980", ""]]
+    assert render_table(header, rows, caption="Q3 sales").splitlines() == [
+        "Q3 sales",
+        "- Region: North; Product: AeroFan Mini; September units: 640; column 4: x.",
+        "- Region: South; Product: AeroFan Mini; September units: 980.",
+    ]
+    assert render_table(["a", "b"], [], caption=None) == "columns: a | b"
+    assert render_table(["Note"], [["Sales drop in September."]], None) == "- Note: Sales drop in September."
 
 
 # Binary formats (PDF, Word, PowerPoint, Excel, images) are read by the document engine;

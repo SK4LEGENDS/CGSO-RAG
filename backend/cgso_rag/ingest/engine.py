@@ -33,13 +33,13 @@ from statistics import fmean
 
 from cgso_rag.config import AppConfig
 from cgso_rag.ingest.blocks import ContentBlock, PageReport, ParsedDocument
+from cgso_rag.ingest.parsers import render_table_groups
 from cgso_rag.ingest.visibility import HiddenSpan, find_hidden_text, is_near_white, strip_hidden
 
 logger = logging.getLogger(__name__)
 
 Progress = Callable[[str, int, int], None]  # (stage, done, total)
 MIN_FIGURE_PX = 80  # pictures smaller than this on either side are decoration
-TABLE_ROW_GROUP = 25
 
 BODY_TEXT_LABELS = {"text", "paragraph", "list_item", "footnote", "reference", "checkbox_selected", "checkbox_unselected", "formula"}
 
@@ -428,15 +428,7 @@ def _table_matrix(item, document) -> list[list[str]]:  # noqa: ANN001
 
 
 def _grouped_table(matrix: list[list[str]], caption: str | None) -> list[str]:
-    header, body = matrix[0], matrix[1:]
-    groups = [body[start : start + TABLE_ROW_GROUP] for start in range(0, len(body), TABLE_ROW_GROUP)] or [[]]
-    out = []
-    for rows in groups:
-        lines = [caption] if caption else []
-        lines.append("columns: " + " | ".join(header))
-        lines.extend(" | ".join(row) for row in rows)
-        out.append("\n".join(lines))
-    return out
+    return render_table_groups(matrix[0], matrix[1:], caption)
 
 
 # ---------------------------------------------------------------------- DOCX hidden text

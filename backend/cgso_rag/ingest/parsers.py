@@ -39,7 +39,7 @@ SUPPORTED = {
 }
 
 ENGINE_KINDS = {"pdf", "docx", "pptx", "xlsx", "image"}  # read by the document engine
-TABLE_ROW_GROUP = 25  # rows per table block; headers are repeated in every group
+TABLE_ROW_GROUP = 12  # rows per table block; labelled rows are about 3x longer than "a | b" rows
 
 
 class UnsupportedFile(ValueError):
@@ -162,16 +162,63 @@ def _grouped_table(matrix: list[list[str]], caption: str | None) -> list[Content
     header, body = matrix[0], matrix[1:]
     if not body:
         return [ContentBlock("table", _render_table(header, [], caption))]
+    return [ContentBlock("table", text) for text in render_table_groups(header, body, caption)]
+
+
+def _render_table(header: list[str], rows: list[list[str]], caption: str | None) -> str:
+    return render_table(header, rows, caption)
+
+
+def render_table_groups(header: list[str], body: list[list[str]], caption: str | None) -> list[str]:
+    """The table in blocks of TABLE_ROW_GROUP rows, header repeated in each.
+
+    A split table says which rows each block holds ("(rows 13–18 of 18)"), so a check of
+    "which is highest" knows when it is looking at only part of the table.
+    """
+    if len(body) <= TABLE_ROW_GROUP:
+        return [render_table(header, body, caption)]
     return [
-        ContentBlock("table", _render_table(header, body[start : start + TABLE_ROW_GROUP], caption))
+        render_table(
+            header,
+            body[start : start + TABLE_ROW_GROUP],
+            caption,
+            part=(start + 1, min(start + TABLE_ROW_GROUP, len(body)), len(body)),
+        )
         for start in range(0, len(body), TABLE_ROW_GROUP)
     ]
 
 
-def _render_table(header: list[str], rows: list[list[str]], caption: str | None) -> str:
+TABLE_PART = "(rows {first}–{last} of {total})"
+
+
+def render_table(
+    header: list[str], rows: list[list[str]], caption: str | None, part: tuple[int, int, int] | None = None
+) -> str:
+    """One line per row, every value labelled with its column.
+
+    "- Region: South; Product: AeroFan Mini; September units: 980." keeps each number next to
+    its column name. The older "North | AeroFan Mini | 900 | 1150 | 640" form made the Reader
+    count separators to find a column, and it picked the wrong row on "which is highest"
+    questions; RSI-Jev could not check claims against it either. Each row is a "- " bullet:
+    plain lines were read as separate passages and cited as [3], [4], ..., and one long line
+    brought the wrong-row answers back. Empty cells are left out; a column without a name is
+    called "column N".
+    """
+    names = [name.strip() or f"column {index + 1}" for index, name in enumerate(header)]
     lines = [caption] if caption else []
-    lines.append("columns: " + " | ".join(header))
-    lines.extend(" | ".join(row) for row in rows)
+    if part is not None:
+        lines.append(TABLE_PART.format(first=part[0], last=part[1], total=part[2]))
+    if not rows:
+        lines.append("columns: " + " | ".join(names))
+    for row in rows:
+        pairs = [
+            f"{names[index] if index < len(names) else f'column {index + 1}'}: {value.strip()}"
+            for index, value in enumerate(row)
+            if value.strip()
+        ]
+        if pairs:
+            line = "; ".join(pairs)
+            lines.append("- " + (line if line.endswith((".", "!", "?")) else line + "."))
     return "\n".join(lines)
 
 
