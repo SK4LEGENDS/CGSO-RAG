@@ -1,0 +1,57 @@
+{
+  "base_model": "unsloth/Qwen3.5-2B",
+  "init_adapter": "models/cgso-reader/cgso-reader-2b-lora",
+  "name": "cgso-reader-2b",
+  "train_examples": 6860,
+  "train_seconds": 2454.5192,
+  "final_train_loss": 0.6579078138569296,
+  "eval": {
+    "n": 200,
+    "by_source": {
+      "squad_v2": 61,
+      "dolly": 86,
+      "hotpotqa": 52,
+      "own": 1
+    },
+    "answer_match": 0.7079646017699115,
+    "long_answers": 63,
+    "long_word_f1": 0.5126081313577082,
+    "refusal_accuracy": 0.955,
+    "citation_match": 0.875,
+    "gpu_seconds_per_answer": 0.802472138095011,
+    "samples": [
+      {
+        "reference": "DW Kanye West [1].",
+        "prediction": "DW [1]."
+      },
+      {
+        "reference": "* Oral tradition has coffee drinking originating in modern day Ethiopia [1].\n* Sufi monasteries in Yemen used coffee to aid prayers in the 15th century [1].\n* Spread to the Levant and Persia in the 16th century [1].\n* Arrived in Italy in the second half of the 16th century via Ottoman empire [1].\n* By mid-17th century had arrived in India and the East Indies [2].\n* Established in Western Europe by the late 17th century, especially in England and Germany [2].\n* First cultivated in Martinique in the New World in 1720 and spread to Sanit-Domingue and Mexico [2].\n* By 1852 Brazil had become the world's largest coffee producer [2].\n* Since 1950 the major growers have been Colombia, Ivory Coast, Ethiopia, and Vietnam [3].",
+        "prediction": "- Coffee was first cultivated in Ethiopia [1].\n- Coffee was first consumed in Yemen [1].\n- Coffee spread to the Levant and Persia in the early 16th century [1].\n- Coffee arrived in Italy the second half of the 16th century through commercial Mediterranean trade routes [1].\n- Coffee houses would establish themselves in Western Europe by the late 17th century, especially in England and Germany [2].\n- By 1788, Saint-Domingue supplied half the world's coffee [2].\n- By 1852, globally, Brazil became the largest producer of coffee and has held that status ever since [2].\n- Colombia, Ivory Coast, Ethiopia, and Vietnam are the major producers of coffee today [3]."
+      },
+      {
+        "reference": "In the Last of Us, a player can control Joel, Ellie (who is being escorted by Joel across the United States), and Sarah (who is Joel's daughter) [2].",
+        "prediction": "The player can control Joel, Ellie, and Sarah [2]. Joel is the father of Ellie and Sarah [2]. Ellie is the daughter of Joel and Sarah [2]. Sarah is the daughter of Joel and Ellie [2]."
+      },
+      {
+        "reference": "United Kingdom-$6.2 [2].\nCanada-$5.1 [2].\nAustralia-$4.5 [2].\nRussia-$2.4 [2].\nTaiwan-$2.4 [2].\nMexico-$2 [2].\nHong Kong-$1.7 [2].\nGermany-$1.5 [2].\nNetherlands-$1.1 [2].",
+        "prediction": "- United Kingdom-$6.2 million [2].\n- Canada-$5.1 million [2].\n- Australia-$4.5 million [2].\n- Russia-$2.4 million [2].\n- Taiwan-$2.3 million [2].\n- Mexico-$2 million [2].\n- Hong Kong-$1.7 million [2].\n- Germany-$1.5 million [2].\n- Netherlands-$1.1 million [2]."
+      },
+      {
+        "reference": "The operating system can tag a page of virtual address space with the No-Execute or NX bit, which is bit 63 of the page table entry [3].",
+        "prediction": "The No-Execute bit or NX bit (bit 63 of the page table entry) allows the operating system to specify which pages of virtual address space can contain executable code and which cannot [3]."
+      },
+      {
+        "reference": "Temperature ranges from -4\u00b0C to 12 \u00b0C [2].",
+        "prediction": "The temperature at the summit of Mount Kinabalu usually stands from \u22124 to 8 \u00b0C (25 to 46 \u00b0F) from December to January, and 3 to 12 \u00b0C (37 to 54 \u00b0F) from June to September [2]."
+      },
+      {
+        "reference": "no [2][3].",
+        "prediction": "no [2][3]."
+      },
+      {
+        "reference": "\"Loop\" [1].",
+        "prediction": "Loop [1]."
+      }
+    ]
+  }
+}

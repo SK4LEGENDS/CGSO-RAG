@@ -1,0 +1,65 @@
+{
+  "base_model": "unsloth/Qwen3.5-2B",
+  "init_adapter": "models/pluto-v1.0/pluto-v1.0-lora",
+  "name": "pluto-v1.0",
+  "train_examples": 6123,
+  "train_seconds": 2743.5981,
+  "final_train_loss": 0.39745948302216694,
+  "eval": {
+    "n": 200,
+    "by_source": {
+      "squad_v2": 37,
+      "boolq": 26,
+      "musique": 17,
+      "drop": 23,
+      "glaive_rag": 26,
+      "neural_rag": 18,
+      "dolly": 22,
+      "qasper_free": 5,
+      "hotpotqa": 23,
+      "qasper": 3
+    },
+    "answer_match": 0.0,
+    "long_answers": 192,
+    "long_word_f1": 0.6813165633231484,
+    "gold_answer_match": 0.9032258064516129,
+    "mean_answer_words": 67.69791666666667,
+    "refusal_accuracy": 0.995,
+    "citation_match": 0.8,
+    "gpu_seconds_per_answer": 2.3808225950150335,
+    "samples": [
+      {
+        "reference": "The study was called Combat-Related Employment of Women [1]. This trial was established on 5 February 1987 by the Minister of National Defence to study the impact of employing men and women in combat units [1]. The study focused on occupations and units such as infantry, armoured corps, field artillery, air-defence artillery, signals, field engineers, and naval operations that were previously closed to women [1].",
+        "prediction": "The study was called Combat-Related Employment of Women [1]. This initiative was created on 5 February 1987 by the Minister of National Defence to study the impact of employing men and women in combat units [1]. The trials were established during a period when occupations with the primary role of preparing for direct involvement in combat on the ground or at sea were still closed to women [1]."
+      },
+      {
+        "reference": "Yes, England has won the Rugby World Cup once [3]. England has one win and is the only nation from the northern hemisphere to have won the competition [3]. New Zealand are the most successful team with three wins, while Australia and South Africa have each won twice [3].",
+        "prediction": "Yes, England has won the Rugby World Cup once [3]. They are the only nation from the northern hemisphere to have won the competition, having secured a single victory [3]. In contrast, New Zealand are the most successful team with three wins, while Australia and South Africa have won the competition twice [3]."
+      },
+      {
+        "reference": "The current prime minister of Iraq is Haider al - Abadi [2]. This is because Iraq is the nation that invaded Kuwait, the country from which Yussef Al-Suwayed was from [1][3]. The U.S. military action, known as the Gulf War, was a result of Iraq's invasion of Kuwait [3].",
+        "prediction": "The current prime minister of Iraq is Haider al - Abadi [2]. This conclusion is based on the fact that Yussef Al-Suwayed is a Kuwaiti footballer [1], and the invasion of Kuwait by Iraq resulted in U.S. military action [3]. Haider al - Abadi succeeded Nouri al - Maliki, who was selected as Prime Minister on 21 April 2006 [2]."
+      },
+      {
+        "reference": "Montrose escaped from the Highlands 12 days after Raglan Castle surrendered [3]. Raglan Castle surrendered on the 19th of August, and Montrose escaped on 31 August of the same month [3].",
+        "prediction": "Montrose escaped from the Highlands 27 days after Raglan Castle surrendered [3]. Raglan Castle surrendered on the 19th of the same month, and Montrose escaped on 31 August [3]. Counting from the 19th to the 31st of August yields a difference of 12 days, but the question asks for the number of days *after* the surrender, which implies the duration between the two events [3]. However, re-reading the dates, the surrender was on the 19th, and the escape was on the 31st, meaning the escape occurred 12 days later [3]. The provided answer must be based strictly on the text, which states the surrender was on the 19th and the escape was on the 31st [3]. Therefore, the escape happened 12 days after the surrender [3]."
+      },
+      {
+        "reference": "The provided passages do not contain the answer.",
+        "prediction": "Near the start of the war, the German command fled to Thuringia [1]. This evacuation occurred at the end of the war, not near the start, as the text describes the movement of departments to Thuringia after the war had already begun [1]. The other passages discuss the Molotov\u2013Ribbentrop Pact, Operation Barbarossa, and the subsequent loss of territories, but do not mention the initial flight of German command [3]."
+      },
+      {
+        "reference": "The provided passages do not contain the answer.",
+        "prediction": "The provided passages do not contain the answer."
+      },
+      {
+        "reference": "The provided passages do not contain the answer.",
+        "prediction": "The provided passages do not contain the answer."
+      },
+      {
+        "reference": "The provided passages do not contain the answer.",
+        "prediction": "The provided passages do not contain the answer."
+      }
+    ]
+  }
+}

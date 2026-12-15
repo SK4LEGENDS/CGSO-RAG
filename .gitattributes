@@ -1,0 +1,2 @@
+*.zip binary
+*.jsonl text eol=lf

@@ -1,0 +1,36 @@
+{
+  "base_model": "unsloth/Qwen3.5-2B",
+  "name": "cgso-reader-2b",
+  "train_examples": 17669,
+  "train_seconds": 10596.3994,
+  "final_train_loss": 0.10621626196403848,
+  "eval": {
+    "n": 200,
+    "answer_match": 0.72,
+    "refusal_accuracy": 0.95,
+    "citation_match": 0.935,
+    "gpu_seconds_per_answer": 0.42076929558500525,
+    "samples": [
+      {
+        "reference": "0.40 times ETS plus 0.35 times SCS plus 0.25 times RSG [1][3].",
+        "prediction": "0.40 times ETS plus 0.35 times SCS plus 0.25 times RSG [1]."
+      },
+      {
+        "reference": "accept [1][2].",
+        "prediction": "Accept [1]."
+      },
+      {
+        "reference": "humans [2].",
+        "prediction": "hunting by humans [2]."
+      },
+      {
+        "reference": "Morphou, Karpass, Famagusta and the Mesaoria [1].",
+        "prediction": "Morphou, Karpass, Famagusta and the Mesaoria [1]."
+      },
+      {
+        "reference": "five [3].",
+        "prediction": "five [3]."
+      }
+    ]
+  }
+}
