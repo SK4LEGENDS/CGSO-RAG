@@ -1,4 +1,4 @@
-# CGSO-RAG · Pluto 2.0
+# CGSO-RAG
 
 **Confidence-Guided Self-Optimizing Retrieval-Augmented Generation**, running entirely on a laptop:
 no hosted API, no discrete GPU.
