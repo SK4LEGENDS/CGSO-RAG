@@ -53,7 +53,7 @@ generation:
   max_tokens: 320  # round-2 Reader writes summaries; short answers still stop on their own
   mistral_sample_temperature: 0.7
   llamacpp_base_url: http://127.0.0.1:8089
-  llamacpp_model_path: models/pluto-v1.0/pluto-v1.0-Q4_K_M.gguf
+  llamacpp_model_path: models/pluto-v1.0-round3/pluto-v1.0-Q4_K_M.gguf  # round 2: models/pluto-v1.0/
   llamacpp_model_name: Pluto V1.0
   llamacpp_server_path: tools/llama.cpp/vulkan/llama-server.exe
   llamacpp_gpu_layers: 99

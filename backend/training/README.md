@@ -161,6 +161,26 @@ answer. The meta-talk check no longer rejects ordinary phrases ("according to th
 DROP, BoolQ, MuSiQue and HotpotQA are asked 3x their quota (others 1.6x), as they kept the fewest.
 Rejected answers are saved to `teacher.rejected.jsonl` with the reason.
 
+**Round-3 results (2026-12-13).** With the repairs the teacher kept 6,163 of 13,520 answers (was
+3,840 of 10,880); every source reached or came close to its quota (HotpotQA 802, SQuAD 1,002,
+BoolQ 600). Remaining rejections: "mentions the passages" 2,955 (mostly refusals written as
+explanations), "uncited sentence" 2,270 (an uncited opening summary), "not grounded" 918, "gold
+answer missing" 863. Training: 6,123 examples, continued from round 2, 46 min on a T4, final loss
+0.40. Kaggle val (200):
+
+| | Round 2 | Round 3 |
+|---|---|---|
+| Long-answer word F1 | 0.51 | **0.68** |
+| Gold answer in the answer | — | 0.90 |
+| Refusal accuracy | 0.955 | **0.995** |
+| Citation match | **0.875** | 0.80 |
+| Mean answer length | 1-2 sentences | 68 words |
+
+Installed in `models/pluto-v1.0-round3/` (round 2 stays in `models/pluto-v1.0/`), and
+`configs/pluto-v1.yaml` points at it. Weak spots seen in testing: comparing numbers across table
+rows when the table was flattened to one line (fixed in ingest, see the system report), and an
+occasional self-correcting answer on counting questions.
+
 **Reasoning, not only extraction.** Trained on SQuAD-style spans, the Reader refused anything it
 had to work out ("What language is this code in?", "List all types of branching statements"). The
 teacher may now combine passages, count, compare and state what the passages clearly imply (never
@@ -181,8 +201,8 @@ numbers may be written as words ("three" for "3"), and every DROP span must appe
 (Glaive, Neural Bridge, Qasper free-form) get no exact-string check. SQuAD refusals are capped at
 12% of SQuAD examples (was 25%): refusing became the Reader's habit.
 
-Notebook settings: **Accelerator = GPU T4 x2** (one teacher server per GPU), Internet on, the new
-`cgso-code` version attached. Run it as **Save Version → Save & Run All (Commit)**, never as an
+Notebook settings: **Accelerator = GPU T4 x2** (one teacher server per GPU), Internet on, only the
+`pluto-round3` dataset attached (it replaced `cgso-code`). Run it as **Save Version → Save & Run All (Commit)**, never as an
 interactive session: on 2026-12-11 an interactive session reset between cells 6 and 7 and
 `/kaggle/working` (code, data and 3,840 teacher answers) was lost. A commit runs on Kaggle's side
 with the browser closed and keeps `/kaggle/working` as the version's Output.
